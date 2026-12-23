@@ -24,6 +24,8 @@ from orpflow.studies.model import MIN_TRAIN_DAYS, Fit, daily_ic, expanding_fits,
 ALPHA_DIR = ROOT / "config" / "alpha"
 GROUPS = {"queue": "queue_imb", "ofi": "ofi_", "flow": "flow_", "momentum": "mom_"}
 CALIBRATION_BINS = 10
+OTHER_LATENCIES_MS = (250, 500, 1000)
+OTHER_QUEUES = ("even", "through")
 NO_FEES = Fees("none", 0.0, 0.0)
 
 
@@ -86,15 +88,31 @@ def _reversed(model: dict) -> dict:
     return {**model, "coef": [-c for c in model["coef"]]}
 
 
+def timed() -> str:
+    """The configuration that crosses when the forecast says so, at the chosen threshold."""
+    return f"exec/timed_{load_toml('study.toml')['timing_bps']:.1f}"
+
+
+def _runs(model: dict) -> dict[str, tuple[dict, dict, dict]]:
+    """Name -> model, strategy and settings of the simulation."""
+    plans = strategies()
+    runs = {name: (model, s, {}) for name, s in plans.items()}
+    # Falsification: trading on the opposite of the signal must cost money.
+    runs["exec/reversed_0.0"] = (_reversed(model), plans["exec/timed_0.0"], {})
+    # How much the execution results owe to the assumptions of the simulation.
+    for ms in OTHER_LATENCIES_MS:
+        runs[f"{timed()}/{ms}ms"] = (model, plans[timed()], {"latency_ms": ms})
+    for queue in OTHER_QUEUES:
+        runs[f"exec/passive/{queue}"] = (model, plans["exec/passive"], {"queue": queue})
+    return runs
+
+
 def backtest_day(job: Job) -> dict[str, dict[str, float]]:
     """All strategies on one symbol-day."""
     day = load_day(job.symbol, job.day)
-    runs = {name: (job.model, s) for name, s in strategies().items()}
-    # Falsification: trading on the opposite of the signal must cost money.
-    runs["exec/reversed_0.0"] = (_reversed(job.model), runs["exec/timed_0.0"][1])
     out = {}
-    for name, (model, strategy) in runs.items():
-        r = run(Setup(job.symbol, model, strategy, job.ref_price), day)
+    for name, (model, strategy, settings) in _runs(job.model).items():
+        r = run(Setup(job.symbol, model, strategy, job.ref_price, **settings), day)
         gross = r.pnl(NO_FEES)
         row = {
             "gross_usd": gross,
@@ -106,6 +124,7 @@ def backtest_day(job: Job) -> dict[str, dict[str, float]]:
         if name.startswith("exec/"):
             row["orders"] = float(len(r.parents["start"]))
             row["maker_share"] = float(r.parents["maker_share"].mean())
+            row["better"] = float((r.execution_saving(NO_FEES) > 0).mean())
             row["unfilled"] = 1.0 - float(r.parents["filled"].sum() / r.parents["qty"].sum())
             for f in [NO_FEES, *fees()]:
                 row[f"cost_bps_{f.name}"] = float(r.execution_cost(f).mean())
@@ -141,6 +160,10 @@ def _signal(panel: dataset.Panel, forecast: Callable[[int], np.ndarray]) -> dict
         out["latency"][str(lat)] = {"ic": daily_ic(panel, f, r).tolist(), "edge_bps": edge}
     r = panel.returns[LATENCY_MS, h]
     ok = np.isfinite(f) & np.isfinite(r)
+    # The simplest rival: bid size against ask size, with nothing fitted.
+    queue = np.where(ok, panel.x[:, FEATURES.index("queue_imb")], np.nan)
+    out["queue_ic"] = daily_ic(panel, queue, r).tolist()
+    out["sigma_bps"] = [float(np.median(panel.sigma[i])) for i in panel.rows if ok[i].any()]
     edges = np.quantile(f[ok], np.linspace(0, 1, CALIBRATION_BINS + 1)[1:-1])
     bins = np.digitize(f[ok], edges)
     out["calibration"] = {

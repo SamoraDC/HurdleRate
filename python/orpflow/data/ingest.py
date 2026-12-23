@@ -1,6 +1,6 @@
 """Download, verify and convert Binance USD-M tick archives into a compact column store.
 
-Three things about the raw files matter and are handled here rather than assumed away:
+What matters about the raw files, and is handled here rather than assumed away:
 
 * ``bookTicker`` rows are NOT in time order (about half are out of sequence). They are
   sorted by ``update_id``, after which exchange time must be monotonic or the day fails.
@@ -11,6 +11,9 @@ Three things about the raw files matter and are handled here rather than assumed
   the normal book, so they are dropped and counted: leaving them in would fill simulated
   quotes that could never have traded.
 * Every archive is checked against the SHA-256 published next to it.
+
+One thing is not handled. An ``aggTrades`` row sums the fills of up to 100 ms at one price and
+carries the time of the first, so trade flow is known up to 100 ms early.
 """
 
 from __future__ import annotations

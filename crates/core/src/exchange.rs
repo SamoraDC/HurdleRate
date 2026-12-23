@@ -6,8 +6,8 @@
 //! * An order reaches the book only after `latency_ms`, and after every market event
 //!   stamped at or before its arrival.
 //! * A resting order joins behind all size displayed at its price. The queue ahead shrinks
-//!   with trades at that price; cancellations are assumed to happen behind us unless the
-//!   displayed size falls below what we thought was ahead.
+//!   with trades at that price. Where cancellations happen is not in the data; see
+//!   [`QueueModel`].
 //! * Levels behind the touch are not visible in top-of-book data, so an order resting there
 //!   has unknown priority until its price becomes the best one, and then starts last.
 //! * Only the size displayed at the touch can be traded against, and only once. The market
@@ -16,9 +16,24 @@
 
 use crate::ledger::Fill;
 use crate::types::{Event, Lots, Ms, Quote, Side, Ticks, Trade};
+use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
 pub type OrderId = u64;
+
+/// What is assumed about the queue ahead of a resting order. It decides how good every
+/// passive strategy looks, so research can vary it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QueueModel {
+    /// Cancellations happen behind us, unless the displayed size rules that out.
+    #[default]
+    Back,
+    /// Cancellations are spread evenly over the queue.
+    Even,
+    /// The queue ahead never clears: only a price beyond ours fills us.
+    Through,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OrderKind {
@@ -74,6 +89,8 @@ struct Resting {
     left: Lots,
     /// Size ahead of us in the queue, `None` while the level is not visible.
     ahead: Option<Lots>,
+    /// Size displayed at our price, less what has traded there since.
+    level: Lots,
 }
 
 /// Displayed size that our own orders have used up, by price level.
@@ -101,6 +118,7 @@ impl Used {
 #[derive(Debug)]
 pub struct SimExchange {
     latency_ms: Ms,
+    queue: QueueModel,
     quote: Option<Quote>,
     in_flight: VecDeque<(Ms, Message)>,
     /// At most one per side reaches the book, because the order manager waits for a quote to
@@ -111,9 +129,10 @@ pub struct SimExchange {
 }
 
 impl SimExchange {
-    pub fn new(latency_ms: Ms) -> Self {
+    pub fn new(latency_ms: Ms, queue: QueueModel) -> Self {
         Self {
             latency_ms: latency_ms.max(0),
+            queue,
             quote: None,
             in_flight: VecDeque::with_capacity(16),
             resting: Vec::with_capacity(8),
@@ -186,12 +205,13 @@ impl SimExchange {
             }
             OrderKind::PostOnly => {
                 let (best, shown) = same_side(&q, o.side);
-                let ahead = match (o.px - best) * o.side.sign() {
-                    0 => Some(shown),
-                    d if d > 0 => Some(0), // improves the best price: alone at its level
-                    _ => None,
+                let (ahead, level) = match (o.px - best) * o.side.sign() {
+                    0 => (Some(shown), shown),
+                    d if d > 0 => (Some(0), 0), // improves the best price: alone at its level
+                    _ => (None, 0),
                 };
-                self.resting.push(Resting { id: o.id, side: o.side, px: o.px, left: o.qty, ahead });
+                let (id, side, px, left) = (o.id, o.side, o.px, o.qty);
+                self.resting.push(Resting { id, side, px, left, ahead, level });
             }
             OrderKind::Ioc => {
                 let qty = if marketable { take(&mut self.used, &q, o.side, o.qty) } else { 0 };
@@ -213,16 +233,14 @@ impl SimExchange {
             }
             // Positive when the trade printed through our price.
             let through = (r.px - t.px) * r.side.sign();
-            let reached = match through {
-                d if d > 0 => volume,
-                0 => match &mut r.ahead {
-                    Some(ahead) => {
-                        let reached = volume - *ahead;
-                        *ahead = (*ahead - volume).max(0);
-                        reached
-                    }
-                    None => 0,
-                },
+            let reached = match (through, &mut r.ahead) {
+                (d, _) if d > 0 => volume,
+                (0, Some(ahead)) => {
+                    let reached = volume - *ahead;
+                    *ahead = (*ahead - volume).max(0);
+                    r.level = (r.level - volume).max(0);
+                    if self.queue == QueueModel::Through { 0 } else { reached }
+                }
                 _ => 0,
             };
             volume -= fill_resting(r, ts, reached, out);
@@ -246,8 +264,18 @@ impl SimExchange {
             }
             let (best, shown) = same_side(q, r.side);
             match (r.px - best) * r.side.sign() {
-                0 => r.ahead = Some(r.ahead.map_or(shown, |a| a.min(shown))),
-                d if d > 0 => r.ahead = Some(0),
+                0 => {
+                    let ahead = match r.ahead {
+                        None => shown,
+                        // What was cancelled left in proportion, before and behind us.
+                        Some(a) if self.queue == QueueModel::Even && shown < r.level => {
+                            (a as i128 * shown as i128 / r.level as i128) as Lots
+                        }
+                        Some(a) => a.min(shown),
+                    };
+                    (r.ahead, r.level) = (Some(ahead), shown);
+                }
+                d if d > 0 => (r.ahead, r.level) = (Some(0), 0),
                 _ => {}
             }
         }
@@ -305,7 +333,10 @@ mod tests {
     struct Rig(SimExchange);
     impl Rig {
         fn new(latency: Ms) -> Self {
-            let mut r = Rig(SimExchange::new(latency));
+            Self::with(latency, QueueModel::Back)
+        }
+        fn with(latency: Ms, queue: QueueModel) -> Self {
+            let mut r = Rig(SimExchange::new(latency, queue));
             r.ev(0, quote(100, 10, 101, 10));
             r
         }
@@ -341,6 +372,31 @@ mod tests {
         r.0.submit(0, order(1, Side::Buy, 100, 1, OrderKind::PostOnly));
         r.ev(10, quote(100, 2, 101, 10)); // only 2 displayed, so at most 2 ahead
         assert_eq!(filled(&r.ev(11, sold(100, 3))), 1);
+    }
+
+    #[test]
+    fn the_queue_model_decides_who_cancelled() {
+        // Ten ahead of us and thirty behind; twenty are cancelled, then twelve trade.
+        let filled_with = |queue| {
+            let mut r = Rig::with(5, queue);
+            r.0.submit(0, order(1, Side::Buy, 100, 9, OrderKind::PostOnly));
+            r.ev(10, quote(100, 40, 101, 10));
+            r.ev(11, quote(100, 20, 101, 10));
+            filled(&r.ev(12, sold(100, 12)))
+        };
+        assert_eq!(filled_with(QueueModel::Back), 2, "ten were still ahead");
+        assert_eq!(filled_with(QueueModel::Even), 7, "five of them had left");
+        assert_eq!(filled_with(QueueModel::Through), 0);
+        // What traded was not cancelled: the smaller size shown next takes nothing away.
+        let mut r = Rig::with(5, QueueModel::Even);
+        r.0.submit(0, order(1, Side::Buy, 100, 9, OrderKind::PostOnly));
+        r.ev(10, sold(100, 4));
+        r.ev(11, quote(100, 6, 101, 10));
+        assert_eq!(filled(&r.ev(12, sold(100, 7))), 1);
+        let mut r = Rig::with(5, QueueModel::Through);
+        r.0.submit(0, order(1, Side::Buy, 100, 9, OrderKind::PostOnly));
+        r.ev(10, quote(100, 10, 101, 10));
+        assert_eq!(filled(&r.ev(11, sold(99, 3))), 3);
     }
 
     #[test]

@@ -5,8 +5,9 @@ paper trading: no real money is involved.
 
 Statistics:
 - Days are the unit of inference. The saving interval is a 95 % Student-t interval over the
-  daily mean savings of one book (n - 1 degrees of freedom). Orders within a day are not
-  independent observations, so they only enter the point estimates of cost and maker share.
+  daily mean savings of one book (n - 1 degrees of freedom), widened when neighbouring days
+  resemble each other. Orders within a day are not independent observations, so they only
+  enter the point estimates of cost and maker share.
 - Saving is measured against crossing the spread on arrival, fees included (see the service
   documentation). The reported saving is the mean of the daily means, so that the centre of
   the interval is the reported value.
@@ -177,6 +178,20 @@ def parse_daily(doc: object, books: dict[str, dict]) -> dict[str, list[dict]]:
     return per_book
 
 
+def standard_error(x: list[float]) -> float:
+    """Newey-West error of the mean of consecutive days, never below the one for independent
+    days. The same rule as in the research (python/orpflow/stats.py)."""
+    n, mean = len(x), sum(x) / len(x)
+    d = [v - mean for v in x]
+    lags = min(n - 1, int(4 * (n / 100) ** (2 / 9)))
+    own = sum(v * v for v in d)
+    shared = sum(
+        (1 - k / (lags + 1)) * sum(a * b for a, b in zip(d[k:], d, strict=False))
+        for k in range(1, lags + 1)
+    )
+    return math.sqrt(max(own, own + 2 * shared) / (n - 1) / n)
+
+
 def summarise(rows: list[dict]) -> dict:
     """Statistics for one book. Empty input gives None fields, never zeros."""
     if not rows:
@@ -189,8 +204,7 @@ def summarise(rows: list[dict]) -> dict:
     mean = sum(daily) / days
     ci = None
     if days >= MIN_DAYS_FOR_INTERVAL:
-        var = sum((x - mean) ** 2 for x in daily) / (days - 1)
-        half = t_critical(days - 1) * math.sqrt(var) / math.sqrt(days)
+        half = t_critical(days - 1) * standard_error(daily)
         ci = (mean - half, mean + half)
     return {"days": days, "orders": orders, "cost": cost, "maker": maker, "saving": mean, "ci": ci}
 
@@ -245,7 +259,8 @@ def build_block(generated: str, books: dict[str, dict], per_book: dict[str, list
             "",
             "Complete UTC days only. Saving is the mean of daily means, fees included. "
             "The interval is a 95 % "
-            "Student-t interval over days; with fewer than 5 days it is not computed. "
+            "interval over days, widened when neighbouring days resemble each other; with "
+            "fewer than 5 days it is not computed. "
             "Cost and maker share are weighted by orders. IC is the live forecast "
             "information coefficient, cumulative since the service started.",
         ]

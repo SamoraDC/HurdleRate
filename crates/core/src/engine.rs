@@ -6,7 +6,7 @@
 
 use crate::alpha::{Alpha, AlphaModel};
 use crate::calendar::{Session, Shabbat};
-use crate::exchange::{NewOrder, OrderId, Report, SimExchange};
+use crate::exchange::{NewOrder, OrderId, QueueModel, Report, SimExchange};
 use crate::features::{FeatureEngine, Snapshot};
 use crate::ledger::{Booked, Fees, Fill, Ledger};
 use crate::monitor::{ForecastMonitor, Score};
@@ -29,6 +29,8 @@ pub struct EngineConfig {
     pub latency_ms: Ms,
     /// Interval between decisions.
     pub decision_ms: Ms,
+    #[serde(default)]
+    pub queue: QueueModel,
     pub risk: RiskLimits,
     pub strategy: Strategy,
     pub model: AlphaModel,
@@ -191,7 +193,7 @@ impl Engine {
             parents: Vec::new(),
             risk: Risk::new(cfg.risk.clone()),
             orders: OrderManager::default(),
-            exchange: SimExchange::new(cfg.latency_ms),
+            exchange: SimExchange::new(cfg.latency_ms, cfg.queue),
             ledger: Ledger::new(inst, cfg.fees, equity),
             shabbat: cfg.shabbat,
             session: Session::Open,

@@ -4,6 +4,7 @@ use crate::wire::{Grid, parse_nano};
 use orpflow_core::alpha::AlphaModel;
 use orpflow_core::calendar::Shabbat;
 use orpflow_core::engine::{Engine, EngineConfig};
+use orpflow_core::exchange::QueueModel;
 use orpflow_core::ledger::Fees;
 use orpflow_core::risk::RiskLimits;
 use orpflow_core::strategy::{Executor, Strategy};
@@ -173,6 +174,7 @@ impl Setup {
             fees: c.fees,
             latency_ms: c.latency_ms,
             decision_ms: c.decision_ms,
+            queue: QueueModel::Back,
             risk: RiskLimits {
                 max_position: lots(c.risk.max_position_usd),
                 max_order: lots(c.risk.max_order_usd),

@@ -36,6 +36,7 @@ class Setup:
     latency_ms: int = LATENCY_MS
     decision_ms: int = 100
     fees: Fees = field(default=Fees("none", 0.0, 0.0))
+    queue: str = "back"  # what is assumed about the queue ahead of a resting order
 
     def lots(self, usd: float) -> int:
         return max(1, round(usd / self.ref_price / instrument(self.symbol).lot))
@@ -52,6 +53,7 @@ class Setup:
             "fees": {"maker_bps": self.fees.maker, "taker_bps": self.fees.taker},
             "latency_ms": self.latency_ms,
             "decision_ms": self.decision_ms,
+            "queue": self.queue,
             "risk": {
                 "max_position": self.lots(EQUITY_USD),
                 "max_order": self.lots(EQUITY_USD),

@@ -2,8 +2,8 @@
 
 The unit of observation is the trading day. Ticks and overlapping forward returns are
 heavily autocorrelated, so counting them as independent observations inflates every
-t-statistic. Days in the research sample are six days apart, which makes "one day, one
-number" a defensible basis for inference and keeps the tests simple.
+t-statistic. Each day contributes one number, and intervals allow for neighbouring days
+that resemble each other.
 """
 
 from __future__ import annotations
@@ -34,13 +34,27 @@ class MeanTest:
         return f"{self.mean:.4g} [{self.lo:.4g}, {self.hi:.4g}] t={self.t:.1f} n={self.n}"
 
 
+def _standard_error(x: np.ndarray) -> float:
+    """Standard error of the mean of days that may resemble their neighbours.
+
+    Newey and West (1987), with the usual number of lags. Market regimes outlast a day, and
+    what depends on them is autocorrelated even between days that are six days apart. In
+    short samples the correction is noisy, so it is only allowed to widen the interval.
+    """
+    n, d = len(x), x - x.mean()
+    lags = min(n - 1, int(4 * (n / 100) ** (2 / 9)))
+    own = float(d @ d)
+    shared = sum((1 - k / (lags + 1)) * float(d[k:] @ d[:-k]) for k in range(1, lags + 1))
+    return sqrt(max(own, own + 2 * shared) / (n - 1) / n)
+
+
 def mean_test(daily: np.ndarray, confidence: float = 0.95) -> MeanTest:
     x = np.asarray(daily, float)
     x = x[np.isfinite(x)]
     n = len(x)
     if n < 2:
         raise ValueError("need at least two days")
-    mean, se = float(x.mean()), float(x.std(ddof=1) / sqrt(n))
+    mean, se = float(x.mean()), _standard_error(x)
     half = float(student_t.ppf(0.5 + confidence / 2, n - 1)) * se
     return MeanTest(mean, mean - half, mean + half, mean / se if se > 0 else np.nan, n)
 
@@ -68,24 +82,25 @@ def probabilistic_sharpe(daily: np.ndarray, benchmark: float = 0.0) -> float:
     return float(norm.cdf((sr - sr0) * sqrt(n - 1) / sqrt(max(var, 1e-12))))
 
 
-def expected_max_sharpe(trial_sharpes: np.ndarray) -> float:
-    """Best Sharpe expected from pure luck across this many trials (same units as input)."""
-    s = np.asarray(trial_sharpes, float)
-    n = len(s)
-    if n < 2:
+def expected_max_sharpe(trials: int, days: int) -> float:
+    """Best annualized Sharpe ratio among this many trials when all of them are worthless."""
+    if trials < 2:
         return 0.0
-    spread = s.std(ddof=1)
-    a, b = norm.ppf(1 - 1 / n), norm.ppf(1 - 1 / (n * e))
-    return float(spread * ((1 - EULER_GAMMA) * a + EULER_GAMMA * b))
+    luck = sqrt(DAYS_PER_YEAR / (days - 1))  # sampling error of a Sharpe ratio of zero
+    a, b = norm.ppf(1 - 1 / trials), norm.ppf(1 - 1 / (trials * e))
+    return float(luck * ((1 - EULER_GAMMA) * a + EULER_GAMMA * b))
 
 
-def deflated_sharpe(daily: np.ndarray, trial_sharpes: np.ndarray) -> float:
+def deflated_sharpe(daily: np.ndarray, trials: int) -> float:
     """P(true Sharpe > what the best of all trials would show by luck alone).
 
-    Bailey and Lopez de Prado (2014). ``trial_sharpes`` are the annualized Sharpe ratios
-    of every configuration that was tried, including the discarded ones.
+    Bailey and Lopez de Prado (2014). ``trials`` counts every configuration that was tried,
+    including the discarded ones. The paper measures luck by how much the Sharpe ratios of
+    the trials differ, which presumes that nothing else makes them differ. Here some
+    configurations trade a thousand times more than others and differ through the fees they
+    pay. That spread would set a bar no strategy could clear, so luck is the sampling error.
     """
-    return probabilistic_sharpe(daily, expected_max_sharpe(trial_sharpes))
+    return probabilistic_sharpe(daily, expected_max_sharpe(trials, len(daily)))
 
 
 def backtest_overfitting(daily: np.ndarray, blocks: int = 10) -> float:

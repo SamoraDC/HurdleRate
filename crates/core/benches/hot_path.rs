@@ -4,6 +4,7 @@
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 use orpflow_core::alpha::AlphaModel;
 use orpflow_core::engine::{Engine, EngineConfig};
+use orpflow_core::exchange::QueueModel;
 use orpflow_core::features::{FEATURE_NAMES, FeatureEngine, N_FEATURES};
 use orpflow_core::ledger::Fees;
 use orpflow_core::risk::RiskLimits;
@@ -46,6 +47,7 @@ fn config() -> EngineConfig {
         fees: Fees { maker_bps: 2.0, taker_bps: 5.0 },
         latency_ms: 50,
         decision_ms: 100,
+        queue: QueueModel::Back,
         risk: RiskLimits {
             max_position: 1000,
             max_order: 100,

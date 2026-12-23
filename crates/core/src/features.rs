@@ -36,7 +36,8 @@ const TAU_SCALE_S: f64 = 600.0;
 const TAU_VOL_S: f64 = 300.0;
 /// Scales are not trusted before this much history.
 pub const WARMUP_MS: Ms = 600_000;
-/// A longer silence than this restarts the engine from cold.
+/// Without a quote for longer than this, the engine restarts from cold. Trades do not count:
+/// a frozen book is a hole in the data even while trades go on.
 const MAX_GAP_MS: Ms = 60_000;
 /// Volatility floor, in ticks per square-root second.
 const VOL_FLOOR_TICKS: f64 = 0.1;
@@ -54,7 +55,7 @@ pub struct Snapshot {
 struct State {
     start: Ms,
     now: Ms,
-    last_event: Ms,
+    last_quote: Ms,
     quote: Quote,
     ofi: [f64; TAU_S.len()],
     flow: [f64; TAU_S.len()],
@@ -97,6 +98,7 @@ impl FeatureEngine {
             *v += e;
         }
         s.quote = *q;
+        s.last_quote = s.last_quote.max(ts);
     }
 
     fn on_trade(&mut self, ts: Ms, t: &Trade) {
@@ -110,16 +112,13 @@ impl FeatureEngine {
         }
     }
 
-    /// Something arrived. Silence is measured between arrivals, so that sampling the
-    /// features in between cannot hide a hole in the data.
+    /// Something arrived. The silence is measured from the last quote and not from `now`, so
+    /// that sampling the features in between cannot hide a hole in the data.
     fn receive(&mut self, ts: Ms) {
-        if self.state.as_ref().is_some_and(|s| ts - s.last_event > MAX_GAP_MS) {
+        if self.state.as_ref().is_some_and(|s| ts - s.last_quote > MAX_GAP_MS) {
             self.state = None;
         }
         self.advance(ts);
-        if let Some(s) = &mut self.state {
-            s.last_event = s.last_event.max(ts);
-        }
     }
 
     /// Let time pass with no new information.
@@ -139,7 +138,7 @@ impl FeatureEngine {
     pub fn is_warm(&self) -> bool {
         self.state
             .as_ref()
-            .is_some_and(|s| s.now - s.start >= WARMUP_MS && s.now - s.last_event <= MAX_GAP_MS)
+            .is_some_and(|s| s.now - s.start >= WARMUP_MS && s.now - s.last_quote <= MAX_GAP_MS)
     }
 
     /// Current features, or `None` until the scale estimates are warm.
@@ -170,7 +169,7 @@ impl State {
         Self {
             start: ts,
             now: ts,
-            last_event: ts,
+            last_quote: ts,
             quote: q,
             ofi: [0.0; TAU_S.len()],
             flow: [0.0; TAU_S.len()],

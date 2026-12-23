@@ -16,7 +16,7 @@ import numpy as np
 
 from orpflow import stats
 from orpflow.config import ROOT, load_toml
-from orpflow.studies.suite import fees
+from orpflow.studies.suite import LATENCY_MS, OTHER_LATENCIES_MS, fees, timed
 
 RESULTS = ROOT / "reports" / "research"
 FIGURES = ROOT / "docs" / "figures"
@@ -51,9 +51,15 @@ def load() -> Results:
     return Results(*(json.loads((RESULTS / f"{s}.json").read_text()) for s in ("dev", "holdout")))
 
 
+def _minus(text: str) -> str:
+    """Typographic minus signs in front of numbers."""
+    return re.sub(r"(?<!\w)-(?=\d)", "\u2212", text)
+
+
 def _table(header: list[str], rows: list[list[str]]) -> str:
     align = ["---"] + ["---:"] * (len(header) - 1)
-    return "\n".join("| " + " | ".join(r) + " |" for r in [header, align, *rows])
+    lines = [header, align, *([_minus(cell) for cell in row] for row in rows)]
+    return "\n".join("| " + " | ".join(line) + " |" for line in lines)
 
 
 def _interval(x: np.ndarray, digits: int = 2) -> str:
@@ -65,13 +71,20 @@ def signal_table(r: Results) -> str:
     h = str(load_toml("study.toml")["horizon_s"])
     rows = []
     for symbol in r.symbols:
-        cells = [symbol]
-        for split in ("dev", "holdout"):
-            s = r.split(split)[symbol]["signal"]["horizon"][h]
-            t = stats.mean_test(np.array(s["ic"]))
-            cells += [f"{t.mean:.3f}", f"{t.t:.1f}", f"{np.mean(s['slope']):.2f}"]
-        rows.append(cells)
-    header = ["", "IC, dev", "t", "slope", "IC, holdout", "t", "slope"]
+        dev, holdout = (r.split(s)[symbol]["signal"] for s in ("dev", "holdout"))
+        ic = holdout["horizon"][h]["ic"]
+        t = stats.mean_test(np.array(ic))
+        rows.append(
+            [
+                symbol,
+                f"{np.mean(dev['horizon'][h]['ic']):.3f}",
+                f"{t.mean:.3f} [{t.lo:.2f}, {t.hi:.2f}]",
+                f"{min(ic):.2f} to {max(ic):.2f}",
+                f"{np.mean(holdout['queue_ic']):.3f}",
+                f"{np.mean(holdout['horizon'][h]['slope']):.2f}",
+            ]
+        )
+    header = ["", "IC, dev", "IC, holdout", "by day", "queue imbalance alone", "slope"]
     return _table(header, rows)
 
 
@@ -85,24 +98,63 @@ def ablation_table(r: Results) -> str:
 
 
 def execution_policies() -> dict[str, tuple[str, str]]:
-    """Label -> (configuration, saving metric)."""
-    timed = f"exec/timed_{load_toml('study.toml')['timing_bps']:.1f}"
+    """Label -> (configuration, saving metric). The first five are drawn."""
     return {
-        "Timed crossing, any fee tier": (timed, "saving_bps_base"),
+        "Timed by the forecast": (timed(), "saving_bps_base"),
+        "Timed by its opposite": ("exec/reversed_0.0", "saving_bps_base"),
         "Passive, base fees": ("exec/passive", "saving_bps_base"),
         "Passive, top VIP fees": ("exec/passive", "saving_bps_top"),
         "Passive, before fees": ("exec/passive", "saving_bps_none"),
-        "Opposite of the signal": ("exec/reversed_0.0", "saving_bps_base"),
+        "Passive, crossing early on the forecast, base fees": (
+            "exec/passive_cross",
+            "saving_bps_base",
+        ),
+        "Passive, stepping back on the forecast, base fees": (
+            "exec/passive_pull",
+            "saving_bps_base",
+        ),
     }
 
 
+def _savings(r: Results, name: str, metric: str) -> list[str]:
+    return [_interval(r.strategy("holdout", s, name, metric)) for s in r.symbols]
+
+
 def execution_table(r: Results) -> str:
+    rows = [[label, *_savings(r, *what)] for label, what in execution_policies().items()]
+    return _table(["Saving per order, bps, holdout", *r.symbols], rows)
+
+
+def latency_table(r: Results) -> str:
+    names = {LATENCY_MS: timed()} | {ms: f"{timed()}/{ms}ms" for ms in OTHER_LATENCIES_MS}
+    rows = [[f"{ms} ms", *_savings(r, name, "saving_bps_none")] for ms, name in names.items()]
+    return _table(["Timed by the forecast, holdout", *r.symbols], rows)
+
+
+def queue_table(r: Results) -> str:
+    models = {
+        "Never clears: filled only when the price goes through ours": "exec/passive/through",
+        "Cancellations behind us (used everywhere else)": "exec/passive",
+        "Cancellations spread evenly": "exec/passive/even",
+    }
     rows = []
-    for label, (name, metric) in execution_policies().items():
-        for symbol in r.symbols:
-            splits = [_interval(r.strategy(s, symbol, name, metric)) for s in ("dev", "holdout")]
-            rows.append([label, symbol, *splits])
-    return _table(["Saving per order, bps", "", "dev", "holdout"], rows)
+    for label, name in models.items():
+        cells = [
+            f"{r.strategy('holdout', s, name, f'saving_bps_{t.name}').mean():+.2f}"
+            for t in fees()
+            for s in r.symbols
+        ]
+        rows.append([label, *cells])
+    header = [f"{s[:3]}, {TIER_NAMES[t.name]}" for t in fees() for s in r.symbols]
+    return _table(["Queue ahead of a passive order", *header], rows)
+
+
+def _describe(name: str) -> str:
+    """Readable form of a standalone configuration such as ``maker/8/signal``."""
+    kind, width, *signal = name.split("/")
+    if kind == "taker":
+        return f"cross at {width} bps"
+    return f"quote {width} bps away" + (", with forecast" if signal == ["signal"] else "")
 
 
 def standalone_names(r: Results) -> list[str]:
@@ -123,7 +175,7 @@ def gate(dev: np.ndarray, holdout: np.ndarray) -> dict:
     out = {
         "best": best,
         "sharpe": float(sharpes[best]),
-        "deflated": stats.deflated_sharpe(dev[:, best], sharpes),
+        "deflated": stats.deflated_sharpe(dev[:, best], dev.shape[1]),
         "overfitting": stats.backtest_overfitting(dev),
         "holdout": confirm,
     }
@@ -147,7 +199,7 @@ def gate_table(r: Results) -> str:
             rows.append(
                 [
                     f"{symbol}, {TIER_NAMES[tier.name]} fees",
-                    names[g["best"]],
+                    _describe(names[g["best"]]),
                     f"{g['sharpe']:.1f}",
                     f"{g['deflated']:.2f}",
                     f"{g['overfitting']:.2f}",
@@ -170,7 +222,7 @@ def edge_table(r: Results) -> str:
             if n.startswith("taker/")
         }
         best = max(gross, key=lambda n: gross[n].mean)
-        cells = [symbol, best, f"{gross[best].mean:+.2f}"]
+        cells = [symbol, _describe(best), f"{gross[best].mean:+.2f}"]
         rows.append([*cells, f"{tiers['top']:.1f}", f"{tiers['base']:.1f}"])
     header = ["", "best threshold", "gross edge", "taker fee, top VIP", "taker fee, base"]
     return _table(header, rows)
@@ -207,11 +259,12 @@ def signal_figure(r: Results, path: Path) -> None:
     axes[0].minorticks_off()
     _axes(axes[1], "Forecast power by latency", "latency, ms (5 s horizon)", "IC")
     for ax in axes[:2]:
-        ax.set_ylim(0, 0.23)
+        ax.set_ylim(-0.008, 0.23)
         ax.set_yticks([0, 0.05, 0.1, 0.15, 0.2])
     lim = 1.15 * max(abs(v) for line_ in axes[2].lines for v in line_.get_xdata())
     axes[2].plot([-lim, lim], [-lim, lim], color=MUTED, linewidth=1.5, dashes=(4, 3), zorder=1)
-    axes[2].text(0, -lim * 0.85, "dashed: perfect calibration", color=MUTED, fontsize=8.5)
+    note = {"color": MUTED, "fontsize": 8.5, "ha": "right", "va": "center"}
+    axes[2].text(lim, -lim * 0.7, "dashed: perfect calibration", **note)
     _axes(axes[2], "Calibration", "forecast, bps (deciles)", "realized, bps")
     handles, labels = axes[2].get_legend_handles_labels()
     fig.legend(handles, labels, loc="upper left", ncols=3, frameon=False, labelcolor=INK)
@@ -223,8 +276,8 @@ def signal_figure(r: Results, path: Path) -> None:
 def execution_figure(r: Results, path: Path) -> None:
     import matplotlib.pyplot as plt
 
-    policies = {k: v for k, v in execution_policies().items() if k != "Passive, before fees"}
-    fig, axes = plt.subplots(1, 3, figsize=(12, 3.5), sharey=True, sharex=True)
+    policies = dict(list(execution_policies().items())[:5])
+    fig, axes = plt.subplots(1, 3, figsize=(12, 4), sharey=True, sharex=True)
     for ax, symbol in zip(axes, r.symbols, strict=True):
         for i, (name, metric) in enumerate(policies.values()):
             for split, color, dy in (("dev", GRAY, 0.16), ("holdout", BLUE, -0.16)):
@@ -238,7 +291,7 @@ def execution_figure(r: Results, path: Path) -> None:
                     # Away from zero, so that the label never sits on the reference line.
                     end, gap, align = (t.hi, 7, "left") if t.mean > 0 else (t.lo, -7, "right")
                     ax.annotate(
-                        f"{t.mean:+.2f}",
+                        _minus(f"{t.mean:+.2f}"),
                         (end, y),
                         xytext=(gap, 0),
                         textcoords="offset points",
@@ -249,7 +302,7 @@ def execution_figure(r: Results, path: Path) -> None:
                     )
         ax.axvline(0, color=MUTED, linewidth=1.2, zorder=1)
         ax.set_yticks([-i for i in range(len(policies))], list(policies), color=INK)
-        ax.set_xlim(-1.0, 2.9)
+        ax.set_xlim(-2.0, 3.0)
         _axes(ax, symbol, "saving per order against crossing on arrival, bps")
         ax.tick_params(axis="y", labelsize=9.5, labelcolor=INK)
         ax.grid(axis="y", visible=False)
@@ -266,6 +319,8 @@ TABLES: dict[str, Callable[[Results], str]] = {
     "edge": edge_table,
     "gate": gate_table,
     "execution": execution_table,
+    "latency": latency_table,
+    "queue": queue_table,
 }
 
 

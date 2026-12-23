@@ -138,6 +138,7 @@ fn same_events_same_bits_and_observers_do_not_interfere() {
 
 /// Sampling advances the feature engine to every grid point. That must not count as data, or
 /// a silence would go unnoticed in research while the trading engine restarts from cold.
+/// Neither do trades: the book is frozen as long as no quote arrives.
 #[test]
 fn research_features_go_cold_after_a_gap_like_the_engine_does() {
     let mut m = Market::default();
@@ -145,6 +146,9 @@ fn research_features_go_cold_after_a_gap_like_the_engine_does() {
         m.quote(s * 1000, 1000, 10, 1001, 10);
     }
     let back = 700_000 + 300_000;
+    for s in 700..1000 {
+        m.trade(s * 1000, 1000, 1, -1);
+    }
     for s in 0..100 {
         m.quote(back + s * 1000, 1000, 10, 1001, 10);
     }

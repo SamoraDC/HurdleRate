@@ -273,6 +273,14 @@ def test_missing_service_url_fails(readme):
     assert readme.read_bytes() == before
 
 
+def test_interval_uses_the_same_rule_as_the_research():
+    from orpflow import stats
+
+    for x in ([1.0, 2.0, 4.0, 3.0, 0.0, -1.0], SAVINGS, [float(k % 7) for k in range(40)]):
+        t = stats.mean_test(x)
+        assert t.mean / t.t == pytest.approx(gen.standard_error(x))
+
+
 def test_t_critical_table_values_and_monotone():
     assert gen.t_critical(4) == pytest.approx(2.776)
     assert gen.t_critical(5) == pytest.approx(2.571)

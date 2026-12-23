@@ -4,6 +4,7 @@
 use orpflow_core::alpha::AlphaModel;
 use orpflow_core::backtest::{Quotes, Trades, replay};
 use orpflow_core::engine::{Engine, EngineConfig, Executed};
+use orpflow_core::exchange::QueueModel;
 use orpflow_core::features::{FEATURE_NAMES, N_FEATURES};
 use orpflow_core::ledger::Fees;
 use orpflow_core::risk::RiskLimits;
@@ -179,6 +180,7 @@ pub fn config(strategy: Strategy) -> EngineConfig {
         fees: Fees { maker_bps: 2.0, taker_bps: 5.0 },
         latency_ms: 100,
         decision_ms: 100,
+        queue: QueueModel::Back,
         risk: RiskLimits {
             max_position: 40,
             max_order: 40,
