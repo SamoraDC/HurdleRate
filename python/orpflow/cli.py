@@ -1,0 +1,88 @@
+"""Command line entry point: ``python -m orpflow.cli <command>``."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import sys
+from concurrent.futures import ProcessPoolExecutor, as_completed
+
+from orpflow.config import ROOT, sample
+from orpflow.data.ingest import KINDS, ingest
+
+RESULTS = ROOT / "reports" / "research"
+
+
+def cmd_ingest(args: argparse.Namespace) -> int:
+    s = sample()
+    days = s.days[: args.days] if args.days else s.days
+    # Largest archives first, so that one big file is never left running alone at the end.
+    jobs = [(k, sym, d) for k in KINDS for d in reversed(days) for sym in args.symbols]
+    failed = 0
+    with ProcessPoolExecutor(args.workers) as pool:
+        futures = {pool.submit(ingest, *job): job for job in jobs}
+        for i, fut in enumerate(as_completed(futures), 1):
+            kind, sym, day = futures[fut]
+            try:
+                print(f"[{i}/{len(jobs)}] {sym} {day} {kind} {fut.result()}", flush=True)
+            except Exception as e:  # one bad archive must not hide the state of the others
+                failed += 1
+                print(f"[{i}/{len(jobs)}] FAILED {sym} {day} {kind}: {e}", flush=True)
+    return 1 if failed else 0
+
+
+def _fingerprint() -> str:
+    """Hash of everything that defines the frozen model and the study parameters."""
+    files = [ROOT / "config" / "study.toml", ROOT / "config" / "sample.toml"]
+    files += sorted((ROOT / "config" / "alpha").glob("*.json"))
+    digest = hashlib.sha256()
+    for f in files:
+        digest.update(f.name.encode() + f.read_bytes())
+    return digest.hexdigest()[:16]
+
+
+def cmd_freeze(_: argparse.Namespace) -> int:
+    from orpflow.studies.suite import freeze
+
+    freeze()
+    print(f"frozen: {_fingerprint()}")
+    return 0
+
+
+def cmd_study(args: argparse.Namespace) -> int:
+    from orpflow.studies.suite import evaluate
+
+    out = RESULTS / f"{args.split}.json"
+    if args.split == "holdout" and out.exists() and not args.again:
+        print(f"{out} exists. The holdout is meant to be used once; pass --again to repeat it.")
+        return 1
+    results = evaluate(args.split)
+    if args.split == "holdout":
+        results["frozen"] = _fingerprint()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(results, indent=1) + "\n")
+    print(f"wrote {out}")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="orpflow")
+    sub = p.add_subparsers(dest="command", required=True)
+    q = sub.add_parser("ingest", help="download, verify and convert the research sample")
+    q.add_argument("--symbols", nargs="+", default=list(sample().symbols))
+    q.add_argument("--days", type=int, default=0, help="only the first N sample days")
+    q.add_argument("--workers", type=int, default=3)
+    q.set_defaults(run=cmd_ingest)
+    q = sub.add_parser("study", help="run the published studies on one split")
+    q.add_argument("--split", choices=("dev", "holdout"), default="dev")
+    q.add_argument("--again", action="store_true", help="overwrite an existing holdout result")
+    q.set_defaults(run=cmd_study)
+    q = sub.add_parser("freeze", help="fit the traded model on all development days")
+    q.set_defaults(run=cmd_freeze)
+    args = p.parse_args(argv)
+    return args.run(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

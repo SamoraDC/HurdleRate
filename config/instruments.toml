@@ -1,0 +1,13 @@
+# Binance USD-M perpetuals. tick/lot are asserted against the raw files at ingestion:
+# a wrong value fails the conversion instead of silently rounding prices.
+[BTCUSDT]
+tick = "0.1"
+lot = "0.001"
+
+[ETHUSDT]
+tick = "0.01"
+lot = "0.001"
+
+[XRPUSDT]
+tick = "0.0001"
+lot = "0.1"
