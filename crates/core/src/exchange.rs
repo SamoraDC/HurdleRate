@@ -1,0 +1,359 @@
+//! Simulated matching for our own orders against recorded or live market data.
+//!
+//! The market does not react to us, so this is only valid for sizes that are small next to
+//! displayed depth. Wherever the data leaves a choice, the less favourable reading is used:
+//!
+//! * An order reaches the book only after `latency_ms`, and after every market event
+//!   stamped at or before its arrival.
+//! * A resting order joins behind all size displayed at its price. The queue ahead shrinks
+//!   with trades at that price; cancellations are assumed to happen behind us unless the
+//!   displayed size falls below what we thought was ahead.
+//! * Levels behind the touch are not visible in top-of-book data, so an order resting there
+//!   has unknown priority until its price becomes the best one, and then starts last.
+//! * An aggressive order takes only the size displayed at the touch, once per quote update.
+
+use crate::ledger::Fill;
+use crate::types::{Event, Lots, Ms, Quote, Side, Ticks, Trade};
+use std::collections::VecDeque;
+
+pub type OrderId = u64;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OrderKind {
+    /// Rests in the book; rejected if it would trade on arrival.
+    PostOnly,
+    /// Trades on arrival up to its limit price; the rest is cancelled.
+    Ioc,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NewOrder {
+    pub id: OrderId,
+    pub side: Side,
+    pub px: Ticks,
+    pub qty: Lots,
+    pub kind: OrderKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Report {
+    Filled {
+        id: OrderId,
+        fill: Fill,
+    },
+    /// The order is no longer in the book and will not fill further.
+    Done {
+        id: OrderId,
+        reason: DoneReason,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DoneReason {
+    Filled,
+    Cancelled,
+    /// Post-only order that would have crossed the spread.
+    WouldCross,
+    /// Unfilled remainder of an immediate-or-cancel order.
+    Expired,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Message {
+    New(NewOrder),
+    Cancel(OrderId),
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Resting {
+    id: OrderId,
+    side: Side,
+    px: Ticks,
+    left: Lots,
+    /// Size ahead of us in the queue, `None` while the level is not visible.
+    ahead: Option<Lots>,
+}
+
+#[derive(Debug)]
+pub struct SimExchange {
+    latency_ms: Ms,
+    quote: Option<Quote>,
+    in_flight: VecDeque<(Ms, Message)>,
+    resting: Vec<Resting>,
+    /// Size already taken from each side of the current quote by our own orders.
+    taken_bid: Lots,
+    taken_ask: Lots,
+}
+
+impl SimExchange {
+    pub fn new(latency_ms: Ms) -> Self {
+        Self {
+            latency_ms: latency_ms.max(0),
+            quote: None,
+            in_flight: VecDeque::with_capacity(16),
+            resting: Vec::with_capacity(8),
+            taken_bid: 0,
+            taken_ask: 0,
+        }
+    }
+
+    pub fn submit(&mut self, now: Ms, order: NewOrder) {
+        self.in_flight.push_back((now + self.latency_ms, Message::New(order)));
+    }
+
+    pub fn cancel(&mut self, now: Ms, id: OrderId) {
+        self.in_flight.push_back((now + self.latency_ms, Message::Cancel(id)));
+    }
+
+    /// Apply a market event, first delivering any message that arrived strictly before it.
+    pub fn on_event(&mut self, ts: Ms, event: &Event, out: &mut Vec<Report>) {
+        self.deliver_before(ts, out);
+        match event {
+            Event::Quote(q) if q.is_valid() => self.on_quote(ts, q, out),
+            Event::Quote(_) => {}
+            Event::Trade(t) => self.on_trade(ts, t, out),
+        }
+    }
+
+    fn deliver_before(&mut self, ts: Ms, out: &mut Vec<Report>) {
+        while let Some(&(at, msg)) = self.in_flight.front() {
+            if at >= ts {
+                break;
+            }
+            self.in_flight.pop_front();
+            match msg {
+                Message::New(o) => self.accept(at, o, out),
+                Message::Cancel(id) => {
+                    if let Some(i) = self.resting.iter().position(|r| r.id == id) {
+                        self.resting.remove(i);
+                        out.push(Report::Done { id, reason: DoneReason::Cancelled });
+                    }
+                }
+            }
+        }
+    }
+
+    fn accept(&mut self, at: Ms, o: NewOrder, out: &mut Vec<Report>) {
+        let Some(q) = self.quote else {
+            out.push(Report::Done { id: o.id, reason: DoneReason::Expired });
+            return;
+        };
+        let touch = q.touch(o.side);
+        let marketable = (o.px - touch) * o.side.sign() >= 0;
+        match o.kind {
+            OrderKind::PostOnly if marketable => {
+                out.push(Report::Done { id: o.id, reason: DoneReason::WouldCross });
+            }
+            OrderKind::PostOnly => {
+                let (best, shown) = same_side(&q, o.side);
+                let ahead = match (o.px - best) * o.side.sign() {
+                    0 => Some(shown),
+                    d if d > 0 => Some(0), // improves the best price: alone at its level
+                    _ => None,
+                };
+                self.resting.push(Resting { id: o.id, side: o.side, px: o.px, left: o.qty, ahead });
+            }
+            OrderKind::Ioc => {
+                let (shown, taken) = match o.side {
+                    Side::Buy => (q.ask_qty, &mut self.taken_ask),
+                    Side::Sell => (q.bid_qty, &mut self.taken_bid),
+                };
+                let qty = if marketable { o.qty.min(shown - *taken) } else { 0 };
+                if qty > 0 {
+                    *taken += qty;
+                    let fill = Fill { ts: at, side: o.side, px: touch, qty, maker: false };
+                    out.push(Report::Filled { id: o.id, fill });
+                }
+                let reason = if qty == o.qty { DoneReason::Filled } else { DoneReason::Expired };
+                out.push(Report::Done { id: o.id, reason });
+            }
+        }
+    }
+
+    fn on_trade(&mut self, ts: Ms, t: &Trade, out: &mut Vec<Report>) {
+        for r in &mut self.resting {
+            if r.side == t.aggressor {
+                continue;
+            }
+            // Positive when the trade printed through our price.
+            let through = (r.px - t.px) * r.side.sign();
+            let qty = match through {
+                d if d > 0 => t.qty,
+                0 => match &mut r.ahead {
+                    Some(ahead) => {
+                        let reached = t.qty - *ahead;
+                        *ahead = (*ahead - t.qty).max(0);
+                        reached
+                    }
+                    None => 0,
+                },
+                _ => 0,
+            };
+            fill_resting(r, ts, qty, out);
+        }
+        self.sweep_filled(out);
+    }
+
+    fn on_quote(&mut self, ts: Ms, q: &Quote, out: &mut Vec<Report>) {
+        self.quote = Some(*q);
+        (self.taken_bid, self.taken_ask) = (0, 0);
+        for r in &mut self.resting {
+            let opposite = q.touch(r.side);
+            if (r.px - opposite) * r.side.sign() >= 0 {
+                // The other side is now displayed at or through our price: it would have
+                // matched against us first.
+                let shown = same_side(q, r.side.opposite()).1;
+                r.ahead = Some(0);
+                fill_resting(r, ts, shown, out);
+                continue;
+            }
+            let (best, shown) = same_side(q, r.side);
+            match (r.px - best) * r.side.sign() {
+                0 => r.ahead = Some(r.ahead.map_or(shown, |a| a.min(shown))),
+                d if d > 0 => r.ahead = Some(0),
+                _ => {}
+            }
+        }
+        self.sweep_filled(out);
+    }
+
+    fn sweep_filled(&mut self, out: &mut Vec<Report>) {
+        self.resting.retain(|r| {
+            if r.left == 0 {
+                out.push(Report::Done { id: r.id, reason: DoneReason::Filled });
+            }
+            r.left > 0
+        });
+    }
+}
+
+fn same_side(q: &Quote, side: Side) -> (Ticks, Lots) {
+    match side {
+        Side::Buy => (q.bid_px, q.bid_qty),
+        Side::Sell => (q.ask_px, q.ask_qty),
+    }
+}
+
+fn fill_resting(r: &mut Resting, ts: Ms, available: Lots, out: &mut Vec<Report>) {
+    let qty = available.min(r.left);
+    if qty > 0 {
+        r.left -= qty;
+        let fill = Fill { ts, side: r.side, px: r.px, qty, maker: true };
+        out.push(Report::Filled { id: r.id, fill });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn quote(bid_px: i64, bid_qty: i64, ask_px: i64, ask_qty: i64) -> Event {
+        Event::Quote(Quote { bid_px, bid_qty, ask_px, ask_qty })
+    }
+    fn sold(px: i64, qty: i64) -> Event {
+        Event::Trade(Trade { px, qty, aggressor: Side::Sell })
+    }
+    fn order(id: u64, side: Side, px: i64, qty: i64, kind: OrderKind) -> NewOrder {
+        NewOrder { id, side, px, qty, kind }
+    }
+
+    struct Rig(SimExchange);
+    impl Rig {
+        fn new(latency: Ms) -> Self {
+            let mut r = Rig(SimExchange::new(latency));
+            r.ev(0, quote(100, 10, 101, 10));
+            r
+        }
+        fn ev(&mut self, ts: Ms, e: Event) -> Vec<Report> {
+            let mut out = vec![];
+            self.0.on_event(ts, &e, &mut out);
+            out
+        }
+    }
+    fn filled(reports: &[Report]) -> i64 {
+        reports.iter().map(|r| if let Report::Filled { fill, .. } = r { fill.qty } else { 0 }).sum()
+    }
+
+    #[test]
+    fn resting_order_waits_for_the_queue_ahead() {
+        let mut r = Rig::new(5);
+        r.0.submit(0, order(1, Side::Buy, 100, 3, OrderKind::PostOnly));
+        assert!(r.ev(10, sold(100, 6)).is_empty()); // 4 still ahead
+        assert_eq!(filled(&r.ev(11, sold(100, 5))), 1); // 4 ahead, then 1 for us
+        let last = r.ev(12, sold(100, 50));
+        assert_eq!(filled(&last), 2);
+        assert!(last.contains(&Report::Done { id: 1, reason: DoneReason::Filled }));
+    }
+
+    #[test]
+    fn cancellations_help_only_when_they_must_have_been_ahead() {
+        let mut r = Rig::new(5);
+        r.0.submit(0, order(1, Side::Buy, 100, 1, OrderKind::PostOnly));
+        r.ev(10, quote(100, 30, 101, 10)); // others join behind us
+        r.ev(11, quote(100, 12, 101, 10)); // some leave: could all be from behind
+        assert_eq!(filled(&r.ev(12, sold(100, 10))), 0);
+        let mut r = Rig::new(5);
+        r.0.submit(0, order(1, Side::Buy, 100, 1, OrderKind::PostOnly));
+        r.ev(10, quote(100, 2, 101, 10)); // only 2 displayed, so at most 2 ahead
+        assert_eq!(filled(&r.ev(11, sold(100, 3))), 1);
+    }
+
+    #[test]
+    fn hidden_levels_start_at_the_back_when_they_surface() {
+        let mut r = Rig::new(5);
+        r.0.submit(0, order(1, Side::Buy, 98, 1, OrderKind::PostOnly));
+        r.ev(10, quote(99, 5, 100, 5));
+        r.ev(11, quote(98, 7, 99, 5));
+        assert_eq!(filled(&r.ev(12, sold(98, 7))), 0);
+        assert_eq!(filled(&r.ev(13, sold(98, 1))), 1);
+    }
+
+    #[test]
+    fn trading_through_our_price_fills_us() {
+        let mut r = Rig::new(5);
+        r.0.submit(0, order(1, Side::Buy, 100, 4, OrderKind::PostOnly));
+        r.ev(10, quote(100, 10, 101, 10));
+        assert_eq!(filled(&r.ev(11, sold(99, 3))), 3);
+        assert_eq!(filled(&r.ev(12, quote(98, 5, 99, 9))), 1);
+    }
+
+    #[test]
+    fn post_only_never_takes() {
+        let mut r = Rig::new(5);
+        r.0.submit(0, order(1, Side::Buy, 101, 1, OrderKind::PostOnly));
+        let out = r.ev(10, quote(100, 10, 101, 10));
+        assert_eq!(out, vec![Report::Done { id: 1, reason: DoneReason::WouldCross }]);
+    }
+
+    #[test]
+    fn aggressive_order_sees_the_book_at_arrival_not_at_decision() {
+        let mut r = Rig::new(5);
+        r.0.submit(0, order(1, Side::Buy, 105, 2, OrderKind::Ioc));
+        r.ev(5, quote(102, 10, 103, 10)); // same stamp as the arrival: applied first
+        let out = r.ev(6, quote(110, 10, 111, 10));
+        let Report::Filled { fill, .. } = out[0] else { panic!("{out:?}") };
+        assert_eq!((fill.px, fill.ts, fill.maker), (103, 5, false));
+    }
+
+    #[test]
+    fn displayed_size_is_consumed_once_per_quote() {
+        let mut r = Rig::new(1);
+        for id in 1..=3 {
+            r.0.submit(0, order(id, Side::Buy, 101, 6, OrderKind::Ioc));
+        }
+        assert_eq!(filled(&r.ev(10, quote(100, 10, 101, 10))), 10);
+        r.0.submit(10, order(4, Side::Buy, 101, 6, OrderKind::Ioc));
+        assert_eq!(filled(&r.ev(20, quote(100, 10, 101, 10))), 6);
+    }
+
+    #[test]
+    fn an_order_can_fill_while_its_cancel_is_in_flight() {
+        let mut r = Rig::new(5);
+        r.0.submit(0, order(1, Side::Sell, 101, 1, OrderKind::PostOnly));
+        r.ev(10, quote(100, 10, 101, 10));
+        r.0.cancel(10, 1);
+        let lift = Event::Trade(Trade { px: 102, qty: 1, aggressor: Side::Buy });
+        assert_eq!(filled(&r.ev(12, lift)), 1);
+        assert!(r.ev(20, quote(100, 10, 103, 10)).is_empty(), "late cancel is a no-op");
+    }
+}
