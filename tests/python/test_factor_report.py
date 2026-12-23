@@ -26,6 +26,7 @@ def results(mean_dev=5.0, mean_holdout=5.0, seed=0) -> report.FactorResults:
         bills = {str(m): 0.04 for m in months}
         explain = {"leanings": {n: [0.2, -0.2] for n in LEANINGS}}
         explain["rise_and_buying"] = [[0.01, 0.0, -0.01]] * 3
+        explain["by_size"] = {"1 to 20": 0.1, "21 to 50": 0.0}
         out = {"first": first, "bills": bills, "strategies": strategies, "variants": variants}
         return out | {"explain": explain}
 

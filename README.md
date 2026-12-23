@@ -1,15 +1,57 @@
 # ORPFlow
 
-**Order-flow research platform for Binance perpetual futures: tick data, honest backtests and
-live paper trading on one Rust engine.**
+**Research platform for Binance perpetual futures: what can be known about the next price move,
+and what is left of it after every cost.**
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-The best bid and ask of a liquid future change hundreds of times per second. ORPFlow measures
-how much those changes say about the next price move, and what that is worth after latency,
-queues and fees.
+Two studies ask the same question at different speeds. Both keep a holdout that was opened once,
+after the decisions had been committed.
 
-**What it found**, on 1.21 billion quotes of BTC, ETH and XRP:
+| | Order flow | Factors |
+|---|---|---|
+| Position held for | seconds | days |
+| Data | 1.21 billion quotes of BTC, ETH and XRP | 698 contracts from 2020 to 2026, delisted ones included |
+| Answer | Forecasts the next move, but fees take more than that is worth | A blend made money after costs in the holdout. Promising, not proven |
+
+## Factors, held for days
+
+Long and short books in up to 100 perpetuals, traded once a day, after fees, spread, price impact
+and funding. The development ends in June 2024. The holdout is July 2024 to November 2026.
+
+<!-- RESULT factor_summary -->
+| net a year, after all costs | dev | holdout | holdout above bills [95%] | worst fall |
+| --- | ---: | ---: | ---: | ---: |
+| **Blend: learned model, trends, carry trade** | +16.7% | +11.7% | +7.6% [−2, +17] | −6.0% |
+| Factor model, learned (boosted trees) | +32.7% | +17.6% | +13.5% [−9, +36] | −19.6% |
+| Factor model, plain average | +14.0% | +16.9% | +12.9% [−5, +31] | −12.4% |
+| Buying pressure by takers | +21.0% | +19.9% | +15.8% [−2, +34] | −11.3% |
+| Trend of each coin, 7 to 56 days | +19.1% | +15.8% | +11.8% [−7, +31] | −12.0% |
+| Momentum, three weeks | +3.3% | +3.1% | −1.0% [−17, +15] | −14.2% |
+| Fundamentals, average of three factors | +10.1% | +6.2% | +2.2% [−16, +20] | −16.5% |
+| Carry trade, ten coins | +9.2% | +0.3% | −3.8% [−5, −3] | −1.4% |
+| Mean reversion, one week | −16.8% | −21.0% | −25.1% [−42, −8] | −79.5% |
+| Holding the market | +46.5% | −8.5% | −12.6% [−91, +66] | −86.2% |
+<!-- /RESULT -->
+
+![Sum of net returns of the blend and its three parts](docs/figures/factors.svg)
+
+1. **The blend is the best candidate so far, and no more than that.** It made money in each of
+   the five half-years of the holdout while the market fell. Above Treasury bills its 95% interval
+   still includes zero, and it was chosen after many tries, so the promotion rule rejects it.
+2. **Buying pressure is the steadiest signal.** Coins that takers keep buying go on rising for
+   days, with the same result in both periods.
+3. **Momentum and mean reversion fail for the same reason.** A rise with buyers behind it tends to
+   go on, a rise without them tends to be given back. Each of the two bets on one case only.
+4. **The carry trade has stopped paying.** Funding fell below the yield of Treasury bills.
+5. **Fundamentals add little.** Cheap coins do no better. Coins that issue little new supply may.
+
+The profit sits in the smaller coins, where costs are hardest to know. `orpflow follow` judges the
+named strategies on every new month, with nothing running in between.
+
+## Order flow, held for seconds
+
+The best bid and ask of a liquid future change hundreds of times per second.
 
 1. **The queue forecasts the next seconds.** When more is waiting to buy than to sell at the
    best prices, the price tends to rise. This holds on days that were never used to build the
@@ -22,10 +64,8 @@ queues and fees.
 4. **Resting in the queue saves more**, about 2 bps at the lowest fee tier. That is the lower
    maker fee at work and not the forecast, which did not improve on it.
 
-## Results
-
 Cost of executing 10,000 USD within a minute, compared with crossing the spread on arrival.
-Positive is money saved, in basis points, with 95 % intervals over the ten holdout days.
+Positive is money saved, in basis points, with 95% intervals over the ten holdout days.
 
 <!-- RESULT execution -->
 | Saving per order, bps, holdout | BTCUSDT | ETHUSDT | XRPUSDT |
@@ -41,39 +81,11 @@ Positive is money saved, in basis points, with 95 % intervals over the ten holdo
 
 ![Saving per order against crossing on arrival](docs/figures/execution.svg)
 
-Timing changes only the price paid, so it saves the same at every fee tier. Resting changes the
-fee. Before fees it costs more than crossing, because a resting order is filled most easily when
-the price is about to move against it.
+A first look at 2.7 hours of live data in December 2026, almost three years after the last day the
+model was fitted on, agrees with these numbers. That is one afternoon and no proof.
 
-The forecast of the next five seconds: its correlation with what then happened (IC), next to
-the same for the plain queue imbalance, and how much of the forecast move came true (slope, 1
-is perfect).
-
-<!-- RESULT signal -->
-| IC | dev | holdout | holdout, by day | holdout, queue alone | slope, holdout |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| BTCUSDT | 0.179 | 0.160 [0.08, 0.24] | 0.04 to 0.26 | 0.158 | 1.02 |
-| ETHUSDT | 0.161 | 0.130 [0.06, 0.20] | 0.04 to 0.25 | 0.131 | 0.95 |
-| XRPUSDT | 0.160 | 0.154 [0.08, 0.23] | 0.02 to 0.27 | 0.148 | 1.07 |
-<!-- /RESULT -->
-
-Why it is not a strategy by itself: what crossing on the forecast earns per unit traded, before
-fees, next to the fee (bps, holdout).
-
-<!-- RESULT edge -->
-|  | best threshold | gross edge | taker fee, top VIP | taker fee, base |
-| --- | ---: | ---: | ---: | ---: |
-| BTCUSDT | cross at 0.6 bps | +0.38 | 1.7 | 5.0 |
-| ETHUSDT | cross at 0.6 bps | +0.29 | 1.7 | 5.0 |
-| XRPUSDT | cross at 0.6 bps | −0.44 | 1.7 | 5.0 |
-<!-- /RESULT -->
-
-A first look at 2.7 hours of live data in December 2026, almost three years after the last day
-the model was fitted on, agrees with these numbers. That is one afternoon and no proof; the live
-service below collects the real test.
-
-The [research note](docs/strategies.md) has the method, the tests against luck and overfitting,
-how the results depend on latency and queue assumptions, and the limits.
+The [research note](docs/strategies.md) has the method of both studies, the tests against luck and
+overfitting, what the results depend on, and the limits.
 
 <!-- METRICS_START -->
 ## Live Performance
@@ -94,21 +106,31 @@ make run     # live paper trading, http://localhost:8000/status
 
 The service uses public market data. It needs no API key and cannot place a real order.
 
-To repeat the research (the ticks take 6 GB on disk):
+To repeat the order-flow study (6 GB on disk):
 
 ```bash
 make data                                              # download and verify the ticks
 make study                                             # development days
 .venv/bin/orpflow study --split holdout --again        # holdout, with the frozen model
-.venv/bin/orpflow report                               # tables and figures in the documents
 ```
+
+To repeat the factor study (2 GB, about an hour):
+
+```bash
+.venv/bin/orpflow panel                                # bars and funding of every contract
+.venv/bin/orpflow fundamentals                         # supply and fees of the coins
+.venv/bin/orpflow factors --split dev
+.venv/bin/orpflow factors --split holdout --again
+```
+
+`orpflow report` then writes the tables and figures of these pages.
 
 ## How it is built
 
 ```
  Binance archive ──► python/orpflow ──► studies, statistics, this page
                           │
-                      crates/py
+                      crates/py      (order flow only: factors are daily and stay in Python)
                           │
                       crates/core    features · forecast · strategy · orders · risk
                           │          simulated exchange · ledger · cost analysis
@@ -128,7 +150,7 @@ make study                                             # development days
 
 | Document | Content |
 |---|---|
-| [Research note](docs/strategies.md) | Data, signal, evaluation, results, limits |
+| [Research note](docs/strategies.md) | Both studies: data, method, results, limits |
 | [Architecture](docs/architecture.md) | The engine step by step, the simulated exchange, what the tests guarantee |
 | [Deployment](docs/deployment.md) | Running it locally and on Render, settings, HTTP API |
 | [ADR 001](docs/adr/001-multi-language-architecture.md), [ADR 002](docs/adr/002-paper-trading-only.md) | Why Rust and Python only, why paper trading only |

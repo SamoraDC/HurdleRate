@@ -110,6 +110,13 @@ def load(
     )
 
 
+def last_day(source: str = "perp") -> date:
+    """Last day on which the panel has trades."""
+    path = data_dir() / "factors" / f"{source}_daily.parquet"
+    rows = pq.read_table(path, columns=["day"], filters=pc.field("alive"))
+    return np.datetime64(pc.max(rows.column("day")).as_py(), "D").item()
+
+
 def rolling(x: np.ndarray, days: int, how: str, least: int | None = None) -> np.ndarray:
     """Statistic over the last ``days`` rows, ignoring gaps, if at least ``least`` are present."""
     least = days if least is None else least
@@ -150,6 +157,12 @@ def rolling(x: np.ndarray, days: int, how: str, least: int | None = None) -> np.
 def volatility(m: Market, days: int = 30) -> np.ndarray:
     """Annualized volatility from hourly returns."""
     return np.sqrt(rolling(m.rv, days, "mean", least=min(days, 20)) * YEAR)
+
+
+def volume_rank(m: Market, days: int = 30) -> np.ndarray:
+    """Place of each contract by median dollar volume, 0 for the most traded."""
+    typical = np.nan_to_num(rolling(m.volume, days, "median"))
+    return np.argsort(np.argsort(-typical, axis=1, kind="stable"), axis=1)
 
 
 def universe(m: Market, size: int, floor: float, days: int = 30) -> np.ndarray:

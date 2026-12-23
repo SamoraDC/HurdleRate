@@ -1,7 +1,7 @@
 """What it costs to trade any contract on any day, from numbers that exist for every day.
 
-Calibrated on order books: 322 days of quotes of 173 contracts in 2023 and 2024 for the spread,
-and live books of 62 contracts in December 2026 for the impact. The spread was then checked on
+Calibrated on order books: quotes of 173 contracts on 14 days of 2023 and 2024 for the spread, and
+live books of 62 contracts in December 2026 for the impact. The spread was then checked on
 contracts and days that were not used, and on live quotes of 354 contracts. There are no books
 from before 2023, so the earlier years carry a surcharge based on trades alone.
 """

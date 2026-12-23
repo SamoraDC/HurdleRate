@@ -38,6 +38,7 @@ class Book:
     gross: np.ndarray
     net_exposure: np.ndarray
     holdings: np.ndarray  # [day, contract], weights after trading
+    by_contract: np.ndarray  # [day, contract], net result
 
     @property
     def net(self) -> np.ndarray:
@@ -63,29 +64,31 @@ def simulate(
     n_days, n = weights.shape
     parts = ("price", "funding", "fees", "spread", "impact", "turnover", "gross", "net_exposure")
     out = {k: np.zeros(n_days) for k in parts}
-    holdings = np.zeros_like(weights)
+    holdings, by_contract = np.zeros_like(weights), np.zeros_like(weights)
     coins = np.zeros(n)
     px = np.nan_to_num(m.px)
     target = np.nan_to_num(weights) * capital
     for d in range(1, n_days):
-        out["price"][d] = coins @ (px[d] - px[d - 1])
-        out["funding"][d] = -coins @ m.carry_cost[d - 1]
+        price, funding = coins * (px[d] - px[d - 1]), -coins * m.carry_cost[d - 1]
+        out["price"][d], out["funding"][d] = price.sum(), funding.sum()
         held = coins * px[d]
         limit = np.where(m.alive[d], costs.participation * m.px_volume[d], np.inf)
         want = np.where(m.alive[d], target[d - 1], 0.0)
         close_enough = (want * held > 0) & (np.abs(want - held) <= band * np.abs(want))
         trade = np.where(close_enough, 0.0, np.clip(want - held, -limit, limit))
         size = np.abs(trade)
-        out["fees"][d] = costs.fee * 1e-4 * size.sum()
         open_market = np.where(m.alive[d], size, 0.0)
-        half_spread = np.where(open_market > 0, costs.half_spread[d], 0.0)
-        out["spread"][d] = 1e-4 * half_spread @ open_market
-        out["impact"][d] = 1e-4 * costs.impact(d, open_market) @ open_market
-        out["turnover"][d] = size.sum()
+        fees = 1e-4 * costs.fee * size
+        spread = 1e-4 * np.where(open_market > 0, costs.half_spread[d], 0.0) * open_market
+        impact = 1e-4 * costs.impact(d, open_market) * open_market
+        out["fees"][d], out["spread"][d] = fees.sum(), spread.sum()
+        out["impact"][d], out["turnover"][d] = impact.sum(), size.sum()
+        by_contract[d] = (price + funding - fees - spread - impact) / capital
         after = held + trade
         coins = np.divide(after, px[d], out=np.zeros(n), where=px[d] > 0)
         out["gross"][d], out["net_exposure"][d] = np.abs(after).sum(), after.sum()
         holdings[d] = after / capital
     if not all(np.isfinite(v).all() for v in out.values()):
         raise ValueError("a contract was traded without a known cost")
-    return Book(days=m.days, holdings=holdings, **{k: v / capital for k, v in out.items()})
+    totals = {k: v / capital for k, v in out.items()}
+    return Book(days=m.days, holdings=holdings, by_contract=by_contract, **totals)

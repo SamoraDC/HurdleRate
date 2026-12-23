@@ -53,6 +53,13 @@ configurations_tried = 130 # everything that was run on development data, varian
 min_deflated_sharpe = 0.95
 max_overfitting = 0.2
 
+[forward]
+# Strategies to be judged on the months after the holdout with `orpflow follow`. Both were named
+# on 23 December 2026, when the archive ended in November. The second did better than the
+# primary in both periods, but it was only a check of the first, so new months have to confirm it.
+first = "2026-12-01"
+strategies = { "100 contracts" = {}, "200 contracts" = { size = 200 } }
+
 [learned]                  # boosted trees; one configuration, chosen before the first run
 first_fit_day = "2020-07-01"
 first_forecast = "2021-07-01"

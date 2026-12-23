@@ -50,6 +50,21 @@ def test_first_holdout_run_and_repeated_dev_runs_are_allowed(calls):
     assert "frozen" not in json.loads((cli.RESULTS / "dev.json").read_text())
 
 
+def test_the_holdout_of_the_factor_study_is_protected_too(calls, monkeypatch, capsys):
+    from orpflow.factors import suite as factors
+
+    monkeypatch.setattr(factors, "evaluate", lambda split: {"split": split})
+    cli.RESULTS.mkdir()
+    out = cli.RESULTS / "factors_holdout.json"
+    assert cli.main(["factors", "--split", "holdout"]) == 0
+    first = out.read_text()
+    monkeypatch.setattr(factors, "evaluate", lambda split: {"split": "changed"})
+    assert cli.main(["factors", "--split", "holdout"]) == 1
+    assert out.read_text() == first and "--again" in capsys.readouterr().out
+    assert cli.main(["factors", "--split", "holdout", "--again"]) == 0
+    assert "changed" in out.read_text()
+
+
 def test_unknown_split_is_rejected(calls):
     with pytest.raises(SystemExit):
         cli.main(["study", "--split", "everything"])

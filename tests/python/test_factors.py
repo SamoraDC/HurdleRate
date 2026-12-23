@@ -5,7 +5,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from orpflow.factors import panel, signals, trend
+from orpflow.factors import explain, panel, signals, trend
 from orpflow.factors.costs import trading_costs
 from orpflow.factors.market import Market, rolling, universe
 from orpflow.factors.portfolio import betas, neutral, scores, smooth, to_risk
@@ -54,6 +54,7 @@ def test_a_signal_is_traded_one_day_later_and_pays_every_cost():
     assert b.impact == pytest.approx(b.turnover * 3e-4)
     assert b.net == pytest.approx(b.price + b.funding - b.turnover * 1e-3)
     assert b.gross == pytest.approx([0, 0.5, 0.5, 0])
+    assert b.by_contract.sum(axis=1) == pytest.approx(b.net)
 
 
 def test_a_short_earns_the_fall_to_the_settlement_price_and_funding_changes_sign():
@@ -291,6 +292,29 @@ def test_cash_and_carry_earns_the_funding_and_not_the_price():
     assert not cash_and_carry(idle, perp, spot, member, 1e6, free, free, 1000.0)[0].gross.any()
 
 
+def test_the_two_legs_of_a_carry_trade_are_always_the_same_size():
+    from orpflow.factors.basis import CarryRule, cash_and_carry
+
+    days = 80
+    price = 100 * np.exp(np.cumsum(np.random.default_rng(4).normal(0, 0.08, (days, 1)), axis=0))
+    paid = np.full((days, 1), 0.001)
+    perp = make_market(price, carry_cost=0.001 * price, funding=paid)
+    # Little of the coin trades in the execution hour, and it stops trading after day 70.
+    alive = (np.arange(days) <= 70)[:, None]
+    spot = make_market(np.where(np.arange(days)[:, None] <= 71, price, np.nan), alive)
+    spot = replace(spot, px_volume=np.where(alive, 500.0, 0.0))
+    rule = CarryRule(enter=0.2, leave=0.1, slots=1, margin=0.25)
+    free = flat_costs(perp, fee=0.0)
+    member = np.ones((days, 1), bool)
+    short, coins = cash_and_carry(rule, perp, spot, member, 1e6, free, free, 1000.0)
+    assert short.net_exposure + coins.net_exposure == pytest.approx(np.zeros(days), abs=1e-9)
+    assert coins.gross[30] == pytest.approx(0.05)  # a tenth of the 500 dollars of the coin
+    assert coins.gross[60] > 0.5
+    assert short.gross[71] == 0 and coins.gross[71] == 0
+    # Hedged on every day, so the result is the funding and nothing else.
+    assert short.price + coins.price == pytest.approx(np.zeros(days), abs=1e-9)
+
+
 def test_small_deviations_are_left_alone_inside_the_band():
     m = make_market([[100.0], [100.0], [110.0], [130.0]])
     b = simulate(m, np.full((4, 1), 1.0), flat_costs(m, fee=0.0), capital=1000.0, band=0.25)
@@ -399,3 +423,17 @@ def test_a_scaled_book_keeps_its_days_and_scales_every_result():
     third = b.scaled(1 / 3)
     assert third.net == pytest.approx(b.net / 3) and (third.days == b.days).all()
     assert third.holdings == pytest.approx(b.holdings / 3)
+
+
+def test_results_are_split_by_size_and_by_thirds():
+    net = np.array([[0.0, 0.0, 0.0], [0.01, 0.02, -0.01], [0.03, 0.0, 0.01]])
+    rank = np.array([[0, 30, 70], [0, 30, 70], [0, 30, 250]])
+    found = explain.by_size(net, rank)
+    # Days before the first position do not count, and the contract at place 250 is in no group.
+    assert found == pytest.approx({"1 to 20": 7.3, "21 to 50": 3.65, "51 to 100": -1.825})
+    outcome = np.array([[1.0, 2.0, 3.0, np.nan]])
+    rows, columns = np.array([[-1.0, 0.0, 1.0, 1.0]]), np.array([[1.0, 0.0, -1.0, -1.0]])
+    table = explain.by_thirds(outcome, rows, columns)
+    assert (table[0][2], table[1][1], table[2][0]) == (1, 2, 3)
+    assert np.isnan(table[0][0])
+    assert explain.leaning(np.array([1.0, 0.5, -1.0]), np.array([0.9, 0.0, -0.9])) == [1, -1]

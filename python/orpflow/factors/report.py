@@ -33,7 +33,7 @@ NAMES = {
     "factor/low_volatility": "Low volatility",
     "factor/low_max": "No extreme day",
     "factor/taker_flow": "Buying pressure by takers",
-    "fundamental/composite": "Fundamentals, average of the three below",
+    "fundamental/composite": "Fundamentals, average of three factors",
     "fundamental/fees_to_cap": "Value: fees to market cap",
     "fundamental/fee_growth": "Growth of fees",
     "fundamental/low_dilution": "Few new coins issued",
@@ -119,6 +119,36 @@ def strategy_rows(r: FactorResults) -> tuple[list[str], list[list[str]]]:
     return header, rows
 
 
+def summary_rows(r: FactorResults) -> tuple[list[str], list[list[str]]]:
+    """The short version for the front page."""
+    shown = (
+        "blend/boosted",
+        "model/boosted",
+        "model/composite",
+        "factor/taker_flow",
+        "trend/horizons",
+        "factor/momentum",
+        "fundamental/composite",
+        "carry/ten_coins",
+        "reversal/week",
+        "benchmark/market",
+    )
+    header = [
+        "net a year, after all costs",
+        "dev",
+        "holdout",
+        "holdout above bills [95%]",
+        "worst fall",
+    ]
+    rows = []
+    for name in shown:
+        dev, holdout = (r.net(s, name)[1] for s in SPLITS)
+        cells = [_percent(dev.mean() * YEAR), _percent(holdout.mean() * YEAR)]
+        cells += [_interval(r.excess("holdout", name)), _percent(-drawdown(holdout))]
+        rows.append([NAMES[name], *cells])
+    return header, rows
+
+
 def gate(r: FactorResults, name: str) -> dict:
     """The promotion rule of the first study, for a strategy that was named in advance."""
     cfg = load_toml("factors.toml")["evaluation"]
@@ -154,6 +184,7 @@ def gate_rows(r: FactorResults) -> tuple[list[str], list[list[str]]]:
 def year_rows(r: FactorResults) -> tuple[list[str], list[list[str]]]:
     """Net return and Sharpe ratio by calendar year. 2024 is split where the holdout begins."""
     shown = ("blend/boosted", "model/boosted", "trend/horizons", "carry/ten_coins")
+    shown += ("model/composite",)
     periods = {}
     for split in SPLITS:
         for y in range(2020, 2027):
@@ -218,7 +249,7 @@ def leaning_rows(r: FactorResults) -> tuple[list[str], list[list[str]]]:
         "volatility_28": "Volatility, four weeks",
     }
     header = [
-        "mean rank, -1 to +1",
+        "mean rank, \u22121 to +1",
         *(f"{side}, {s}" for s in SPLITS for side in ("bought", "sold")),
     ]
     leanings = [r.split(s)["explain"]["leanings"] for s in SPLITS]
@@ -232,6 +263,12 @@ def rise_rows(r: FactorResults) -> tuple[list[str], list[list[str]]]:
     tables = [r.split(s)["explain"]["rise_and_buying"] for s in SPLITS]
     rows = [[levels[i], *(_percent(v, 2) for t in tables for v in t[i])] for i in range(3)]
     return header, rows
+
+
+def size_rows(r: FactorResults) -> tuple[list[str], list[list[str]]]:
+    parts = [r.split(s)["explain"]["by_size"] for s in SPLITS]
+    header = ["net, a year, by place in the volume ranking", *SPLITS]
+    return header, [[place, *(_percent(p[place]) for p in parts)] for place in parts[0]]
 
 
 def growth_figure(r: FactorResults, path: Path) -> None:
@@ -268,6 +305,7 @@ def growth_figure(r: FactorResults, path: Path) -> None:
 
 
 ROWS = {
+    "factor_summary": summary_rows,
     "factors": strategy_rows,
     "factor_gate": gate_rows,
     "factor_years": year_rows,
@@ -275,4 +313,5 @@ ROWS = {
     "factor_variants": variant_rows,
     "factor_leanings": leaning_rows,
     "factor_rises": rise_rows,
+    "factor_sizes": size_rows,
 }

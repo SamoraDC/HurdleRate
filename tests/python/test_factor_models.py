@@ -122,6 +122,18 @@ def test_partly_known_scores_are_averaged_over_what_is_known():
     assert np.isnan(mean_known([a, b])[0, 2])
 
 
+def test_following_waits_for_days_after_the_holdout(tmp_path, monkeypatch, capsys):
+    from orpflow import cli
+
+    monkeypatch.setenv("ORPFLOW_DATA", str(tmp_path))
+    (tmp_path / "factors").mkdir()
+    days = np.array(["2026-11-29", "2026-11-30", "2026-12-01"], "datetime64[D]").astype(np.int64)
+    rows = pa.table({"day": days, "alive": [True, True, False]})  # the last is a settlement
+    pq.write_table(rows, tmp_path / "factors" / "perp_daily.parquet")
+    assert cli.main(["follow"]) == 1
+    assert "ends on 2026-11-30" in capsys.readouterr().out
+
+
 def test_a_varied_study_keeps_only_what_the_change_does_not_touch():
     from datetime import date
 

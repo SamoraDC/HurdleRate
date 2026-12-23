@@ -1,9 +1,10 @@
 # Architecture
 
-ORPFlow answers one question: what is order-flow information worth on Binance USD-M
-perpetuals, after latency, queues and fees? It has two halves that share one engine.
-Research replays recorded ticks. A live service runs the same code on the current market, on
-paper, and keeps checking what research concluded.
+ORPFlow asks what can be known about the next move of Binance USD-M perpetuals, and what is
+left of it after latency, queues and fees. The order-flow part has two halves that share one
+engine. Research replays recorded ticks. A live service runs the same code on the current market,
+on paper, and keeps checking what research concluded. The [factor study](#the-factor-study) works
+on daily data and has its own, much simpler path.
 
 ```
  Binance archive                                  Binance WebSockets
@@ -27,6 +28,7 @@ paper, and keeps checking what research concluded.
 | `crates/py` | Python bindings: arrays in, arrays out. No behaviour of its own. |
 | `crates/live` | Paper-trading service `orpflow-live`. |
 | `python/orpflow` | Data ingestion, model fitting, studies, statistics. |
+| `python/orpflow/factors` | The factor study: daily data of every contract, signals, portfolios, costs. |
 | `config` | Instruments, research sample, study parameters, frozen models, live settings. |
 | `reports` | Research results and the generator of the live table in the README. |
 | `legacy` | The previous system (Rust, OCaml, Python), kept for reference. Not built. |
@@ -106,6 +108,31 @@ never lock a position in.
 | The service and the backtester produce the same orders from the same events | `crates/live/tests/parity.rs` |
 | Reconnects, control commands, restarts, shutdown | `crates/live/tests/service.rs` |
 | Missing streams, corrupt times, a locked database, changed settings: noticed, and no false number is published | `crates/live/tests/failures.rs` |
+
+## The factor study
+
+The second study trades once a day, so it needs no tick engine and stays in Python. The path of a
+number, by module of `python/orpflow/factors`:
+
+1. `archive`, `panel`, `fundamentals` download the data and reduce them to one row per contract and
+   day. A row says apart what was known at midnight and what orders found in the hours after it.
+2. `market` loads the rows up to a given day and never a later one. That is how the development
+   runs are kept away from the holdout.
+3. `signals`, `premia`, `learned`, `trend`, `basis` turn what was known into a view of each
+   contract. `portfolio` turns a view into a book without market exposure.
+4. `simulate` is the only place where a decision meets a price: a book decided at the end of one
+   day is traded in the execution hour of the next. `costs` prices every trade.
+5. `suite` lists every strategy and check. `report` writes the tables. `config/factors.toml` holds
+   all choices.
+
+| Property | Where |
+|---|---|
+| Changing the future changes no signal, feature or forecast before it | `test_factors.py`, `test_factor_models.py` |
+| Prices, funding, fees and settlement of a delisted contract add up to results worked out by hand | `test_factors.py` |
+| A forecast is only fitted on weeks that were over | `test_factor_models.py` |
+| A known premium is found, with the right timing | `test_factors.py` |
+| Supply and fees are used only after their delay and after the day they were first published | `test_factor_models.py` |
+| Luck is not promoted | `test_factor_report.py` |
 
 ## The live service
 

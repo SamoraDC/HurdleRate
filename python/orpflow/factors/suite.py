@@ -16,10 +16,19 @@ import numpy as np
 
 from orpflow import stats
 from orpflow.config import load_toml
-from orpflow.factors import fundamentals, learned, signals, trend
+from orpflow.factors import explain, fundamentals, learned, signals, trend
 from orpflow.factors.basis import CarryRule, aligned_spot, cash_and_carry
 from orpflow.factors.costs import trading_costs
-from orpflow.factors.market import YEAR, Market, bill_yield, load, universe, volatility
+from orpflow.factors.market import (
+    YEAR,
+    Market,
+    bill_yield,
+    last_day,
+    load,
+    universe,
+    volatility,
+    volume_rank,
+)
 from orpflow.factors.portfolio import betas, neutral, scores, smooth, to_risk
 from orpflow.factors.premia import combine, factor_returns, walk_forward
 from orpflow.factors.simulate import Book, simulate
@@ -368,38 +377,46 @@ def evaluate(split: str) -> dict:
         running = {k: pool.submit(_vary, study.varied(**v), first) for k, v in apart.items()}
         out["strategies"] = {n: summary(run(study), days, first) for n, run in STRATEGIES.items()}
         out["slopes"] = _slopes(study, first)
-        out["explain"] = explain(study, first)
+        out["explain"] = _explain(study, first)
         found = {k: _vary(study.varied(**v), first) for k, v in VARIANTS.items() if k not in apart}
         found |= {k: f.result() for k, f in running.items()}
     out["variants"] = {n: {k: found[k][n] for k in VARIANTS} for n in VARIED}
     return out
 
 
-def explain(s: Study, first: date) -> dict:
-    """What the learned model buys and sells, and the pattern that a plain factor cannot use."""
+def follow(first: date | None = None) -> dict:
+    """The strategies named for the months after the holdout, as far as the data go."""
+    named = CONFIG["forward"]
+    first = first or date.fromisoformat(named["first"])
+    last = last_day()
+    if last <= first:
+        return {"first": str(first), "last": str(last), "strategies": {}}
+    out = {"first": str(first), "last": str(last)}
+    out["strategies"] = {}
+    for label, changes in named["strategies"].items():
+        study = Study(last).varied(**changes)
+        days = study.m.days
+        result = STRATEGIES[CONFIG["evaluation"]["candidates"][0]](study)
+        short = _in_short(result, days, first)
+        out["strategies"][label] = summary(result, days, first) | {"above_bills": short}
+    return out
+
+
+def _explain(s: Study, first: date) -> dict:
+    """What the learned model buys, why it can, and where its result comes from."""
     names, x = s.exposures
     days = s.m.days >= np.datetime64(first, "D")
-    ranks = scores(s.forecast, s.member)[days]
-    best, worst = ranks > 0.6, ranks < -0.6
-    out = {}
-    for name in LEANINGS:
-        v = np.nan_to_num(x[days][..., names.index(name)])
-        out[name] = [round(float(v[side].mean()), 3) for side in (best, worst)]
-    # Return of the next week beyond the market, by last week's return and buying pressure.
-    risk = s.vol * np.sqrt(CONFIG["learned"]["horizon_days"] / YEAR)
-    after = (s.next_week * risk)[days]
-    rise, bought = (x[days][..., names.index(n)] for n in ("return_7", "flow_28"))
-    third = [(-1.1, -1 / 3), (-1 / 3, 1 / 3), (1 / 3, 1.1)]
-    table = [
-        [
-            round(
-                float(np.nanmean(after[(a < rise) & (rise <= b) & (c < bought) & (bought <= d)])), 5
-            )
-            for c, d in third
-        ]
-        for a, b in third
-    ]
-    return {"leanings": out, "rise_and_buying": table}
+    x, ranks = x[days], scores(s.forecast, s.member)[days]
+    after = s.next_week * s.vol * np.sqrt(CONFIG["learned"]["horizon_days"] / YEAR)
+    rise, bought = (x[..., names.index(n)] for n in ("return_7", "flow_28"))
+    net = _boosted(s).books[0].by_contract
+    rank = signals.lagged(volume_rank(s.m).astype(float), 1)
+    return {
+        "leanings": {n: explain.leaning(x[..., names.index(n)], ranks) for n in LEANINGS},
+        "rise_and_buying": explain.by_thirds(after[days], rise, bought),
+        "by_size": explain.by_size(net[days], rank[days]),
+        "worst_loss_on_one_contract": round(float(net[days].min()), 4),
+    }
 
 
 def _slopes(s: Study, first: date) -> dict[str, list[float]]:

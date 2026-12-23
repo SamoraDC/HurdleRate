@@ -95,6 +95,23 @@ def cmd_factors(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_follow(_: argparse.Namespace) -> int:
+    from orpflow.factors.suite import follow
+
+    found = follow()
+    if not found["strategies"]:
+        print(f"The panel ends on {found['last']}. Run `orpflow panel --last-month` first.")
+        return 1
+    (RESULTS / "factors_forward.json").write_text(json.dumps(found) + "\n")
+    print(f"{found['first']} to {found['last']}, yearly return above Treasury bills [95%]")
+    for name, s in found["strategies"].items():
+        a = s["above_bills"]
+        print(
+            f"{name}: {a['mean']:+.1%} [{a['lo']:+.1%}, {a['hi']:+.1%}], Sharpe {a['sharpe']:.2f}"
+        )
+    return 0
+
+
 def cmd_report(_: argparse.Namespace) -> int:
     from orpflow.studies.report import write
 
@@ -127,6 +144,8 @@ def main(argv: list[str] | None = None) -> int:
     q.add_argument("--split", choices=("dev", "holdout"), default="dev")
     q.add_argument("--again", action="store_true", help="overwrite an existing holdout result")
     q.set_defaults(run=cmd_factors)
+    q = sub.add_parser("follow", help="judge the named strategies on the months since the study")
+    q.set_defaults(run=cmd_follow)
     q = sub.add_parser("report", help="refresh the tables and figures in the documentation")
     q.set_defaults(run=cmd_report)
     args = p.parse_args(argv)

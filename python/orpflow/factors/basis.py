@@ -74,10 +74,17 @@ def cash_and_carry(
     spot_costs: Costs,
     capital: float,
 ) -> tuple[Book, Book]:
-    """Results of the short perpetuals and of the coins, on the same capital."""
+    """Results of the short perpetuals and of the coins, on the same capital.
+
+    Both legs trade in the same hour and for the same amount, which is limited by the thinner of
+    the two markets. When the coin stops trading, the short is closed in that hour as well.
+    """
     size = 1.0 / rule.slots / (1.0 + rule.margin)
     w = size * held(rule, perp, spot, member, floor)
-    return (
-        simulate(perp, -w, perp_costs, capital, rule.band),
-        simulate(spot, w, spot_costs, capital, rule.band),
-    )
+    w[:-1][~spot.alive[1:]] = 0.0
+    thinner = np.minimum(perp.px_volume, spot.px_volume)
+    together = replace(perp, px_volume=np.where(spot.alive, thinner, perp.px_volume))
+    short = simulate(together, -w, perp_costs, capital, rule.band)
+    follow = np.zeros_like(w)
+    follow[:-1] = -short.holdings[1:]
+    return short, simulate(spot, follow, spot_costs, capital)
