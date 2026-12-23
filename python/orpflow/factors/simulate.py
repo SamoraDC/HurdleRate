@@ -1,0 +1,88 @@
+"""Trade target weights through the execution hours, paying every cost.
+
+The capital is constant: gains are withdrawn and losses refilled, so a return is dollars over
+the same capital every day and the impact of an order does not depend on past luck.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, fields
+
+import numpy as np
+
+from orpflow.factors.market import Market
+
+
+@dataclass(frozen=True)
+class Costs:
+    """What it takes to trade, in basis points of the dollars traded."""
+
+    half_spread: np.ndarray  # [day, contract], as known at the end of the day
+    impact: Callable[[int, np.ndarray], np.ndarray]  # (day, dollars) -> bps
+    fee: float = 5.0  # taker, lowest tier
+    participation: float = 0.1  # largest share of the execution hour's volume
+
+
+@dataclass(frozen=True)
+class Book:
+    """Daily results as fractions of the capital, from one execution to the next."""
+
+    days: np.ndarray
+    price: np.ndarray
+    funding: np.ndarray
+    fees: np.ndarray
+    spread: np.ndarray
+    impact: np.ndarray
+    turnover: np.ndarray
+    gross: np.ndarray
+    net_exposure: np.ndarray
+    holdings: np.ndarray  # [day, contract], weights after trading
+
+    @property
+    def net(self) -> np.ndarray:
+        return self.price + self.funding - self.fees - self.spread - self.impact
+
+    def since(self, day: np.datetime64) -> Book:
+        keep = self.days >= day
+        return Book(**{f.name: getattr(self, f.name)[keep] for f in fields(self)})
+
+
+def simulate(
+    m: Market, weights: np.ndarray, costs: Costs, capital: float = 1e6, band: float = 0.0
+) -> Book:
+    """``weights[d]`` uses what is known at the end of day d and is traded on day d + 1.
+
+    A contract that has ended is closed at its last price for the fee alone. One that nobody
+    trades during the hour keeps its position. A position within ``band`` of its target, as a
+    fraction of the target, is left alone.
+    """
+    n_days, n = weights.shape
+    parts = ("price", "funding", "fees", "spread", "impact", "turnover", "gross", "net_exposure")
+    out = {k: np.zeros(n_days) for k in parts}
+    holdings = np.zeros_like(weights)
+    coins = np.zeros(n)
+    px = np.nan_to_num(m.px)
+    target = np.nan_to_num(weights) * capital
+    for d in range(1, n_days):
+        out["price"][d] = coins @ (px[d] - px[d - 1])
+        out["funding"][d] = -coins @ m.carry_cost[d - 1]
+        held = coins * px[d]
+        limit = np.where(m.alive[d], costs.participation * m.px_volume[d], np.inf)
+        want = np.where(m.alive[d], target[d - 1], 0.0)
+        close_enough = (want * held > 0) & (np.abs(want - held) <= band * np.abs(want))
+        trade = np.where(close_enough, 0.0, np.clip(want - held, -limit, limit))
+        size = np.abs(trade)
+        out["fees"][d] = costs.fee * 1e-4 * size.sum()
+        open_market = np.where(m.alive[d], size, 0.0)
+        half_spread = np.where(open_market > 0, costs.half_spread[d - 1], 0.0)
+        out["spread"][d] = 1e-4 * half_spread @ open_market
+        out["impact"][d] = 1e-4 * costs.impact(d - 1, open_market) @ open_market
+        out["turnover"][d] = size.sum()
+        after = held + trade
+        coins = np.divide(after, px[d], out=np.zeros(n), where=px[d] > 0)
+        out["gross"][d], out["net_exposure"][d] = np.abs(after).sum(), after.sum()
+        holdings[d] = after / capital
+    if not all(np.isfinite(v).all() for v in out.values()):
+        raise ValueError("a contract was traded without a known cost")
+    return Book(days=m.days, holdings=holdings, **{k: v / capital for k, v in out.items()})

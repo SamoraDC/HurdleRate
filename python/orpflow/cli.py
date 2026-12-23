@@ -69,6 +69,13 @@ def cmd_study(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_panel(args: argparse.Namespace) -> int:
+    from orpflow.factors.panel import refresh
+
+    print(refresh(args.last_month, args.workers))
+    return 0
+
+
 def cmd_report(_: argparse.Namespace) -> int:
     from orpflow.studies.report import write
 
@@ -91,6 +98,10 @@ def main(argv: list[str] | None = None) -> int:
     q = sub.add_parser("freeze", help="fit the traded model on all development days")
     q.add_argument("--again", action="store_true", help="replace a model already evaluated")
     q.set_defaults(run=cmd_freeze)
+    q = sub.add_parser("panel", help="download bars and funding of every perpetual, by day")
+    q.add_argument("--last-month", default="2026-11", help="YYYY-MM")
+    q.add_argument("--workers", type=int, default=3)
+    q.set_defaults(run=cmd_panel)
     q = sub.add_parser("report", help="refresh the tables and figures in the documentation")
     q.set_defaults(run=cmd_report)
     args = p.parse_args(argv)

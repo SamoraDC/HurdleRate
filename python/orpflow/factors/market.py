@@ -1,0 +1,161 @@
+"""The market as dense [day, contract] arrays, and what is computed directly from them.
+
+Everything indexed by day D is known at the end of D (00:00 UTC of the next day), except the
+execution fields ``px``, ``px_volume`` and ``carry_cost``, which belong to the execution hour of D.
+Only :func:`orpflow.factors.simulate.simulate` joins the two, and it trades what was known at
+the end of D during the execution hour of D+1.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date
+
+import numpy as np
+import pyarrow.compute as pc
+import pyarrow.parquet as pq
+from numpy.lib.stride_tricks import sliding_window_view
+
+from orpflow.config import data_dir
+
+FIELDS = (
+    "close",
+    "high",
+    "low",
+    "rv",
+    "volume",
+    "taker_buy",
+    "trades",
+    "tick",
+    "funding",
+    "payments",
+)
+YEAR = 365
+
+
+@dataclass(frozen=True)
+class Market:
+    days: np.ndarray  # datetime64[D]
+    names: np.ndarray  # contract
+    alive: np.ndarray  # traded during the day
+    listed: np.ndarray  # days since the first trade, counting it
+    close: np.ndarray
+    high: np.ndarray
+    low: np.ndarray
+    rv: np.ndarray  # sum of squared hourly log returns
+    volume: np.ndarray  # dollars
+    taker_buy: np.ndarray  # dollars bought by takers
+    trades: np.ndarray
+    tick: np.ndarray
+    funding: np.ndarray  # sum of the rates paid
+    payments: np.ndarray  # number of funding payments
+    px: np.ndarray  # average price of the execution hour, the settlement price once it ended
+    px_volume: np.ndarray  # dollars traded in the execution hour
+    carry_cost: np.ndarray  # funding paid by one coin held until the next execution, in dollars
+
+    @property
+    def returns(self) -> np.ndarray:
+        """Simple daily returns, close to close."""
+        out = np.full_like(self.close, np.nan)
+        with np.errstate(invalid="ignore"):
+            out[1:] = self.close[1:] / self.close[:-1] - 1
+        out[~self.alive] = np.nan
+        return out
+
+
+def load(
+    last: date,
+    exclude: frozenset[str] = frozenset(),
+    exec_hour: int = 1,
+    first: date = date(2020, 1, 1),
+    source: str = "perp",
+) -> Market:
+    """Read the daily panel up to and including ``last``. Later days never enter memory."""
+    path = data_dir() / "factors" / f"{source}_daily.parquet"
+    d0, d1 = (int(np.datetime64(d, "D").astype(int)) for d in (first, last))
+    h = f"{exec_hour:02d}"
+    columns = ["contract", "day", "alive", *FIELDS, f"px_{h}", f"vol_{h}", f"fund_{h}"]
+    rows = pq.read_table(path, columns=columns, filters=pc.field("day") <= d1)
+    contract = np.array(rows.column("contract").to_pylist())
+    base = np.array([c.split(".")[0].removesuffix("USDT") for c in contract])
+    keep = ~np.isin(base, sorted(exclude))
+    names, col = np.unique(contract[keep], return_inverse=True)
+    day = rows.column("day").to_numpy()[keep]
+    start = np.full(len(names), np.iinfo(np.int64).max)
+    np.minimum.at(start, col, day)
+    inside = day >= d0
+    row, col = day[inside] - d0, col[inside]
+    shape = (d1 - d0 + 1, len(names))
+
+    def dense(c: str, fill: float = np.nan) -> np.ndarray:
+        out = np.full(shape, fill)
+        out[row, col] = rows.column(c).to_numpy()[keep][inside]
+        return out
+
+    alive = dense("alive", 0.0) > 0
+    fields = {c: dense(c) for c in FIELDS}
+    for x in fields.values():
+        x[~alive] = np.nan
+    listed = (np.arange(d0, d1 + 1)[:, None] - start[None, :] + 1).astype(float)
+    listed[~alive] = np.nan
+    return Market(
+        days=np.arange(d0, d1 + 1).astype("datetime64[D]"),
+        names=names,
+        alive=alive,
+        listed=listed,
+        px=dense(f"px_{h}"),
+        px_volume=dense(f"vol_{h}", 0.0),
+        carry_cost=dense(f"fund_{h}", 0.0),
+        **fields,
+    )
+
+
+def rolling(x: np.ndarray, days: int, how: str, least: int | None = None) -> np.ndarray:
+    """Statistic over the last ``days`` rows, ignoring gaps, if at least ``least`` are present."""
+    least = days if least is None else least
+    ok = np.isfinite(x)
+
+    def total(v: np.ndarray) -> np.ndarray:
+        c = np.cumsum(v, axis=0, dtype=float)
+        c[days:] = c[days:] - c[:-days]
+        return c
+
+    n = total(ok)
+    if how in ("sum", "mean", "std"):
+        z = np.where(ok, x, 0.0)
+        out = total(z)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            if how != "sum":
+                mean = out / n
+                out = (
+                    mean
+                    if how == "mean"
+                    else np.sqrt(np.maximum(total(z * z) / n - mean**2, 0) * n / (n - 1))
+                )
+    else:
+        f = {"max": np.nanmax, "min": np.nanmin, "median": np.nanmedian}[how]
+        padded = np.concatenate([np.full((days - 1, *x.shape[1:]), np.nan), x])
+        out = np.full(x.shape, np.nan)
+        for j in range(x.shape[1]):  # one contract at a time keeps the windows small
+            rows = np.flatnonzero(n[:, j] >= least)
+            if len(rows):
+                out[rows, j] = f(sliding_window_view(padded[:, j], days)[rows], axis=-1)
+    return np.where(n >= least, out, np.nan)
+
+
+def volatility(m: Market, days: int = 30) -> np.ndarray:
+    """Annualized volatility from hourly returns."""
+    return np.sqrt(rolling(m.rv, days, "mean", least=min(days, 20)) * YEAR)
+
+
+def universe(m: Market, size: int, floor: float, days: int = 30) -> np.ndarray:
+    """The most traded contracts at the end of each day, by median dollar volume.
+
+    A contract needs ``days`` of history, ``floor`` dollars of median volume, and funding that
+    the archive knows (it lacks the first months of three contracts).
+    """
+    typical = rolling(m.volume, days, "median")
+    paid = rolling(np.nan_to_num(m.payments), 7, "sum") > 0
+    typical = np.where(m.alive & paid & (typical >= floor), typical, np.nan)
+    rank = np.argsort(np.argsort(-np.nan_to_num(typical), axis=1, kind="stable"), axis=1)
+    return np.isfinite(typical) & (rank < size)
