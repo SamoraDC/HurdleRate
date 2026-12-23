@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from orpflow.factors import report
-from orpflow.factors.suite import STRATEGIES, VARIANTS, VARIED
+from orpflow.factors.suite import LEANINGS, STRATEGIES, VARIANTS, VARIED
 
 PARTS = ("price", "funding", "fees", "spread", "impact", "turnover")
 
@@ -24,7 +24,10 @@ def results(mean_dev=5.0, mean_holdout=5.0, seed=0) -> report.FactorResults:
         variants = {n: {v: {"sharpe": 1.0} for v in VARIANTS} for n in VARIED}
         months = np.arange(np.datetime64(first[:7]), np.datetime64("2027-01"))
         bills = {str(m): 0.04 for m in months}
-        return {"first": first, "bills": bills, "strategies": strategies, "variants": variants}
+        explain = {"leanings": {n: [0.2, -0.2] for n in LEANINGS}}
+        explain["rise_and_buying"] = [[0.01, 0.0, -0.01]] * 3
+        out = {"first": first, "bills": bills, "strategies": strategies, "variants": variants}
+        return out | {"explain": explain}
 
     dev = split("2021-07-01", 1096, mean_dev)
     return report.FactorResults(dev, split("2024-07-01", 883, mean_holdout))

@@ -57,8 +57,8 @@ class Study:
         """The same study with another setup. What the change does not touch is kept."""
         other = Study(self.last, replace(self.setup, **changes))
         if not {"size", "exec_hour"} & set(changes):
-            kept = ("m", "spot", "member", "vol", "beta", "factors", "fundamentals", "forecast")
-            other.__dict__.update({k: self.__dict__[k] for k in kept if k in self.__dict__})
+            redo = ("last", "setup", "costs")
+            other.__dict__.update({k: v for k, v in self.__dict__.items() if k not in redo})
         return other
 
     @cached_property
@@ -105,13 +105,21 @@ class Study:
         return fundamentals.quantamental(self.m, self.member)
 
     @cached_property
+    def exposures(self) -> tuple[list[str], np.ndarray]:
+        """Names and [day, contract, feature] ranks of everything the boosted trees see."""
+        x = learned.features(self.m, self.spot, self.member, self.beta)
+        return list(x), np.stack([v.astype(np.float32) for v in x.values()], axis=-1)
+
+    @cached_property
+    def next_week(self) -> np.ndarray:
+        """What the boosted trees learn to forecast."""
+        horizon = CONFIG["learned"]["horizon_days"]
+        return learned.target(self.m, self.member, self.vol, self.beta, horizon)
+
+    @cached_property
     def forecast(self) -> np.ndarray:
         """What the boosted trees expect of each contract over the next week."""
-        x = learned.features(self.m, self.spot, self.member, self.beta)
-        horizon = CONFIG["learned"]["horizon_days"]
-        y = learned.target(self.m, self.member, self.vol, self.beta, horizon)
-        x = np.stack([v.astype(np.float32) for v in x.values()], axis=-1)
-        return learned.predict(x, y, self.member, self.m.days)
+        return learned.predict(self.exposures[1], self.next_week, self.member, self.m.days)
 
     def book(self, view: np.ndarray, holding_days: int | None = None) -> Book:
         """Trade a view as a market-neutral book at the target volatility."""
@@ -299,6 +307,8 @@ VARIANTS: dict[str, dict] = {
 }
 VARIED = ("blend/boosted", "model/boosted")
 WORKERS = 3  # next to the process that runs everything else
+# Features whose typical rank among the model's favourites and rejects is reported.
+LEANINGS = ("funding_7", "flow_28", "spot_flow_28", "return_7", "return_28", "volatility_28")
 
 
 def period(split: str) -> tuple[date, date]:
@@ -358,10 +368,38 @@ def evaluate(split: str) -> dict:
         running = {k: pool.submit(_vary, study.varied(**v), first) for k, v in apart.items()}
         out["strategies"] = {n: summary(run(study), days, first) for n, run in STRATEGIES.items()}
         out["slopes"] = _slopes(study, first)
+        out["explain"] = explain(study, first)
         found = {k: _vary(study.varied(**v), first) for k, v in VARIANTS.items() if k not in apart}
         found |= {k: f.result() for k, f in running.items()}
     out["variants"] = {n: {k: found[k][n] for k in VARIANTS} for n in VARIED}
     return out
+
+
+def explain(s: Study, first: date) -> dict:
+    """What the learned model buys and sells, and the pattern that a plain factor cannot use."""
+    names, x = s.exposures
+    days = s.m.days >= np.datetime64(first, "D")
+    ranks = scores(s.forecast, s.member)[days]
+    best, worst = ranks > 0.6, ranks < -0.6
+    out = {}
+    for name in LEANINGS:
+        v = np.nan_to_num(x[days][..., names.index(name)])
+        out[name] = [round(float(v[side].mean()), 3) for side in (best, worst)]
+    # Return of the next week beyond the market, by last week's return and buying pressure.
+    risk = s.vol * np.sqrt(CONFIG["learned"]["horizon_days"] / YEAR)
+    after = (s.next_week * risk)[days]
+    rise, bought = (x[days][..., names.index(n)] for n in ("return_7", "flow_28"))
+    third = [(-1.1, -1 / 3), (-1 / 3, 1 / 3), (1 / 3, 1.1)]
+    table = [
+        [
+            round(
+                float(np.nanmean(after[(a < rise) & (rise <= b) & (c < bought) & (bought <= d)])), 5
+            )
+            for c, d in third
+        ]
+        for a, b in third
+    ]
+    return {"leanings": out, "rise_and_buying": table}
 
 
 def _slopes(s: Study, first: date) -> dict[str, list[float]]:

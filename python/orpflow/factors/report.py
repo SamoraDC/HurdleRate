@@ -208,6 +208,32 @@ def variant_rows(r: FactorResults) -> tuple[list[str], list[list[str]]]:
     return header, rows
 
 
+def leaning_rows(r: FactorResults) -> tuple[list[str], list[list[str]]]:
+    names = {
+        "funding_7": "Funding, last week",
+        "flow_28": "Buying pressure on the perpetual, four weeks",
+        "spot_flow_28": "Buying pressure on the coin, four weeks",
+        "return_28": "Return, four weeks",
+        "return_7": "Return, one week",
+        "volatility_28": "Volatility, four weeks",
+    }
+    header = [
+        "mean rank, -1 to +1",
+        *(f"{side}, {s}" for s in SPLITS for side in ("bought", "sold")),
+    ]
+    leanings = [r.split(s)["explain"]["leanings"] for s in SPLITS]
+    rows = [[label, *(f"{v:+.2f}" for x in leanings for v in x[n])] for n, label in names.items()]
+    return header, rows
+
+
+def rise_rows(r: FactorResults) -> tuple[list[str], list[list[str]]]:
+    levels = ("low", "middle", "high")
+    header = ["return last week", *(f"{b} buying, {s}" for s in SPLITS for b in levels)]
+    tables = [r.split(s)["explain"]["rise_and_buying"] for s in SPLITS]
+    rows = [[levels[i], *(_percent(v, 2) for t in tables for v in t[i])] for i in range(3)]
+    return header, rows
+
+
 def growth_figure(r: FactorResults, path: Path) -> None:
     """Sum of net returns of the blend and its three parts, development and holdout."""
     import matplotlib.pyplot as plt
@@ -247,4 +273,6 @@ ROWS = {
     "factor_years": year_rows,
     "factor_costs": cost_rows,
     "factor_variants": variant_rows,
+    "factor_leanings": leaning_rows,
+    "factor_rises": rise_rows,
 }
