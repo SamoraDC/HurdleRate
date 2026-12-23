@@ -8,7 +8,7 @@ the best bid and ask. The expected move is a fraction of a basis point, while cr
 spread costs 1.7 to 5 bps in fees, so no strategy built on the forecast alone made money. The
 forecast does help an order that has to cross the spread anyway: it says when.
 
-Every table here is written by `orpflow report` from `reports/research/*.json`.
+The tables of results are written by `orpflow report` from `reports/research/*.json`.
 
 ## Data
 
@@ -177,6 +177,20 @@ Mean saving in bps under three assumptions:
 | Cancellations behind us (used everywhere else) | +1.91 | +1.83 | +2.15 | +0.64 | +0.56 | +0.97 |
 | Cancellations spread evenly | +2.20 | +2.04 | +2.47 | +0.90 | +0.74 | +1.25 |
 <!-- /RESULT -->
+
+## A first look at the present
+
+On 23 December 2026, almost three years after the last day it was fitted on, the frozen model
+went through 2.7 hours of quotes and trades recorded from Binance's live streams, in the same
+engine:
+
+| | IC | slope | timed by the forecast | passive, base fees |
+|---|---:|---:|---:|---:|
+| BTCUSDT | 0.150 | 0.98 | +0.48 | +2.09 |
+| ETHUSDT | 0.151 | 1.03 | +0.51 | +2.24 |
+
+That looks like the holdout. It is also only one afternoon, with 138 orders per symbol and
+policy, and no interval over days can be given. The live service collects the real test.
 
 ## How the evaluation was kept honest
 

@@ -70,6 +70,10 @@ fees, next to the fee (bps, holdout).
 | XRPUSDT | cross at 0.6 bps | −0.44 | 1.7 | 5.0 |
 <!-- /RESULT -->
 
+A first look at 2.7 hours of live data in December 2026, almost three years after the last day
+the model was fitted on, agrees with these numbers. That is one afternoon and no proof; the live
+service below collects the real test.
+
 The [research note](docs/strategies.md) has the method, the tests against luck and overfitting,
 how the results depend on latency and queue assumptions, and the limits.
 
