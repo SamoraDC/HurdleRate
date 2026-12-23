@@ -246,6 +246,14 @@ def _axes(ax, title: str, xlabel: str, ylabel: str = "") -> None:
         side.set_visible(False)
 
 
+def _save(fig, path: Path) -> None:
+    import matplotlib.pyplot as plt
+
+    # The creation date would change the file every time.
+    fig.savefig(path, metadata={"Date": None} if path.suffix == ".svg" else None)
+    plt.close(fig)
+
+
 def signal_figure(r: Results, path: Path) -> None:
     import matplotlib.pyplot as plt
 
@@ -276,8 +284,7 @@ def signal_figure(r: Results, path: Path) -> None:
     handles, labels = axes[2].get_legend_handles_labels()
     fig.legend(handles, labels, loc="upper left", ncols=3, frameon=False, labelcolor=INK)
     fig.tight_layout(rect=(0, 0, 1, 0.92), w_pad=2.5)
-    fig.savefig(path)
-    plt.close(fig)
+    _save(fig, path)
 
 
 def execution_figure(r: Results, path: Path) -> None:
@@ -316,8 +323,7 @@ def execution_figure(r: Results, path: Path) -> None:
     handles, labels = axes[0].get_legend_handles_labels()
     fig.legend(handles, labels, loc="upper left", ncols=2, frameon=False, labelcolor=INK)
     fig.tight_layout(rect=(0, 0, 1, 0.92), w_pad=1.5)
-    fig.savefig(path)
-    plt.close(fig)
+    _save(fig, path)
 
 
 TABLES: dict[str, Callable[[Results], str]] = {
@@ -344,7 +350,7 @@ def write() -> None:
     import matplotlib
 
     matplotlib.use("svg")
-    # Reproducible files: text as outlines, fixed identifiers, no creation date.
+    # Reproducible files: text as outlines and fixed identifiers.
     matplotlib.rcParams.update({"svg.hashsalt": "orpflow", "font.family": "DejaVu Sans"})
     r = load()
     FIGURES.mkdir(parents=True, exist_ok=True)
