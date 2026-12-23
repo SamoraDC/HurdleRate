@@ -541,7 +541,12 @@ orpflow panel --last-month 2026-12
 orpflow follow
 ```
 
-It takes about half an hour, most of it for fitting the models again.
+It takes about a quarter of an hour, most of it for fitting the models again.
+
+A closer look at the wider universe, after the holdout had been opened and so only as a hint: its
+learned model keeps a Sharpe ratio above 1 with costs tripled, loses little when every trade is a
+day late, and earns on long and short positions alike. Against it speaks that ten coins out of 628
+bring in more than half of the profit.
 
 This takes patience. Against zero, a strategy with a Sharpe ratio of 2 needs about one year of new
 days before a 95% interval confirms it, and one with a Sharpe ratio of 1 needs about four.
