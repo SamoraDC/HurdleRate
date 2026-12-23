@@ -45,6 +45,9 @@ This system will be **paper trading only** and will not have any capability to e
 - Less "impressive" than a live trading system
 
 ## Implementation
-- No Binance API keys required
-- Paper broker simulates execution with configurable slippage
-- Fees deducted as if real trades occurred
+- No Binance API keys required; only public market data streams are used
+- Orders go to a simulated exchange (`crates/core/src/exchange.rs`) with latency, queue
+  position and displayed size. There is no other destination for them in the code
+- Fees are charged as if the trades were real
+- The live service reports what execution policies cost against crossing the spread on
+  arrival. It does not claim a profit

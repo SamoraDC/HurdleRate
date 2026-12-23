@@ -1,229 +1,128 @@
-# QuantumFlow HFT Architecture
+# Architecture
 
-This document describes the system architecture of QuantumFlow, a high-frequency paper trading system designed for portfolio demonstration.
-
-## System Overview
-
-```
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                           QuantumFlow HFT System                             │
-├─────────────────────────────────────────────────────────────────────────────┤
-│                                                                              │
-│  ┌──────────────┐    ┌──────────────┐    ┌──────────────┐                   │
-│  │  Binance     │    │   Market     │    │    Core      │                   │
-│  │  WebSocket   │───▶│    Data      │───▶│    Risk      │                   │
-│  │  Streams     │    │   (Rust)     │    │   (OCaml)    │                   │
-│  └──────────────┘    └──────────────┘    └──────────────┘                   │
-│                              │                   │                           │
-│                              │                   │                           │
-│                              ▼                   ▼                           │
-│                      ┌──────────────────────────────────┐                   │
-│                      │       Strategy Engine             │                   │
-│                      │          (Python)                 │                   │
-│                      │                                   │                   │
-│                      │  ┌─────────┐  ┌─────────────┐    │                   │
-│                      │  │Features │  │  Imbalance  │    │                   │
-│                      │  │  Calc   │  │  Strategy   │    │                   │
-│                      │  └─────────┘  └─────────────┘    │                   │
-│                      │                                   │                   │
-│                      │  ┌─────────┐  ┌─────────────┐    │                   │
-│                      │  │ Paper   │  │   REST      │    │                   │
-│                      │  │ Broker  │  │    API      │    │                   │
-│                      │  └─────────┘  └─────────────┘    │                   │
-│                      └──────────────────────────────────┘                   │
-│                                      │                                       │
-│                                      ▼                                       │
-│                              ┌──────────────┐                                │
-│                              │   SQLite     │                                │
-│                              │   Database   │                                │
-│                              └──────────────┘                                │
-│                                                                              │
-└─────────────────────────────────────────────────────────────────────────────┘
-```
-
-## Components
-
-### 1. Market Data Handler (Rust)
-
-**Purpose**: High-performance WebSocket connection management and order book reconstruction.
-
-**Technology Choice**: Rust was chosen for its:
-- Zero-cost abstractions for low-latency processing
-- Memory safety without garbage collection
-- Excellent async ecosystem (tokio)
-- Predictable performance characteristics
-
-**Key Features**:
-- Maintains persistent WebSocket connections to Binance
-- Automatic reconnection with exponential backoff
-- Order book reconstruction from snapshots and incremental updates
-- Calculates microstructure metrics (spread, imbalance)
-- Publishes normalized data via Unix domain socket
-
-**Performance Targets**:
-- Message processing: < 100μs
-- Memory usage: < 50MB
-- Zero allocations in hot path
-
-### 2. Core Risk Engine (OCaml)
-
-**Purpose**: Type-safe position management and risk validation.
-
-**Technology Choice**: OCaml was chosen for its:
-- Algebraic data types preventing invalid states
-- Exhaustive pattern matching
-- Immutable-by-default data structures
-- Strong static typing catching errors at compile time
-
-**Key Features**:
-- Position limit enforcement
-- Drawdown circuit breakers
-- Rate limiting
-- Pre-trade risk validation
-- Real-time P&L calculation
-
-**Type Safety Example**:
-```ocaml
-type order_status =
-  | Pending
-  | PartiallyFilled of Decimal.t
-  | Filled
-  | Cancelled
-  | Rejected of string
-```
-Invalid states like "filled with negative quantity" are unrepresentable.
-
-### 3. Strategy Engine (Python)
-
-**Purpose**: Trading strategy implementation and system orchestration.
-
-**Technology Choice**: Python was chosen for its:
-- Rapid prototyping for strategy development
-- Rich ecosystem (numpy, pandas, scikit-learn)
-- FastAPI for clean REST APIs
-- Easy debugging and modification
-
-**Key Features**:
-- Order flow imbalance strategy
-- Feature engineering (volatility, momentum)
-- Paper broker with realistic simulation
-- Shabbat pause scheduler
-- REST API for monitoring
-
-### 4. Report Generator
-
-**Purpose**: Generate performance visualizations for the README.
-
-**Features**:
-- Equity curve plotting
-- Drawdown visualization
-- P&L distribution histogram
-- Hourly performance heatmap
-- Automatic README updates via GitHub Actions
-
-## Data Flow
-
-1. **Market Data Ingestion**:
-   - Binance WebSocket → Rust parser → Order book update
-   - Metrics calculated: mid price, spread, imbalance
-
-2. **Signal Generation**:
-   - Python receives order book state
-   - Features calculated: volatility, momentum
-   - Strategy evaluates conditions
-   - Signal generated with confidence score
-
-3. **Risk Check**:
-   - Signal sent to OCaml risk engine
-   - Position limits checked
-   - Drawdown validated
-   - Approved/rejected/adjusted response
-
-4. **Order Execution**:
-   - Paper broker simulates fill
-   - Slippage and fees applied
-   - Position updated
-   - Trade persisted to SQLite
-
-5. **Reporting**:
-   - Daily GitHub Action triggers
-   - Reads trades from database
-   - Generates charts
-   - Updates README automatically
-
-## Communication Protocols
-
-### Rust ↔ OCaml
-- Unix domain socket
-- MessagePack binary serialization
-- Length-prefixed messages
-
-### Python ↔ OCaml
-- HTTP REST API
-- JSON payloads
-- Health checks via /health endpoint
-
-### Python ↔ SQLite
-- aiosqlite for async operations
-- Connection pooling
-- WAL mode for concurrent reads
-
-## Deployment Architecture
+ORPFlow answers one question: what is order-flow information worth on Binance USD-M
+perpetuals, after latency, queues and fees? It has two halves that share one engine.
+Research replays recorded ticks. A live service runs the same code on the current market, on
+paper, and keeps checking what research concluded.
 
 ```
-                    ┌─────────────────┐
-                    │   GitHub        │
-                    │   Actions       │
-                    │                 │
-                    │ ┌─────────────┐ │
-                    │ │ CI Tests    │ │
-                    │ └─────────────┘ │
-                    │ ┌─────────────┐ │
-                    │ │ Deploy      │ │
-                    │ └─────────────┘ │
-                    │ ┌─────────────┐ │
-                    │ │ Reports     │ │
-                    │ └─────────────┘ │
-                    │ ┌─────────────┐ │
-                    │ │ Health      │ │
-                    │ └─────────────┘ │
-                    └────────┬────────┘
-                             │
-                             ▼
-                    ┌─────────────────┐
-                    │    Fly.io       │
-                    │    (GRU)        │
-                    │                 │
-                    │ ┌─────────────┐ │
-                    │ │ Supervisor  │ │
-                    │ │             │ │
-                    │ │ ┌─────────┐ │ │
-                    │ │ │ Rust    │ │ │
-                    │ │ └─────────┘ │ │
-                    │ │ ┌─────────┐ │ │
-                    │ │ │ OCaml   │ │ │
-                    │ │ └─────────┘ │ │
-                    │ │ ┌─────────┐ │ │
-                    │ │ │ Python  │ │ │
-                    │ │ └─────────┘ │ │
-                    │ └─────────────┘ │
-                    │                 │
-                    │ ┌─────────────┐ │
-                    │ │ Volume      │ │
-                    │ │ (SQLite)    │ │
-                    │ └─────────────┘ │
-                    └─────────────────┘
+ Binance archive                                  Binance WebSockets
+ (daily tick files)                               (book ticker, trades)
+        │                                                 │
+ python/orpflow/data                              crates/live
+ verify, convert, store                           parse, put back in order, persist, serve
+        │                                                 │
+        │  crates/py (PyO3)                               │
+        └────────────────►  crates/core  ◄────────────────┘
+                features · forecast · strategy · orders
+                risk · simulated exchange · ledger · cost analysis
+        ┌────────────────┘               └────────────────┐
+ python/orpflow/studies                           HTTP API, SQLite
+ reports/research/*.json                          reports/generate.py → README
 ```
 
-## Monitoring & Alerting
+| Path | Role |
+|---|---|
+| `crates/core` | Deterministic trading engine. No clock, no threads, no I/O. |
+| `crates/py` | Python bindings: arrays in, arrays out. No behaviour of its own. |
+| `crates/live` | Paper-trading service `orpflow-live`. |
+| `python/orpflow` | Data ingestion, model fitting, studies, statistics. |
+| `config` | Instruments, research sample, study parameters, frozen models, live settings. |
+| `reports` | Research results and the generator of the live table in the README. |
+| `legacy` | The previous system (Rust, OCaml, Python), kept for reference. Not built. |
 
-- **Health Checks**: Every 15 minutes via GitHub Actions
-- **Telegram Notifications**: Trade executions, daily reports, errors
-- **Automatic Recovery**: Fly.io restarts on health check failure
+## Why one engine
 
-## Security Considerations
+A backtest is only evidence about the code that ran in it. If production computes features
+or decides in other code, the backtest says nothing about it, and small differences stay
+hidden until they cost money. Here `Engine::on_event(time, event)` is the only entrance for
+both halves, so the same events produce the same orders to the last bit.
 
-- No API keys for trading (paper trading only)
-- Database in persistent volume
-- Secrets via Fly.io encrypted storage
-- No sensitive data in logs
+Rust does this job. Python is used where people explore: fitting and statistics. See
+[ADR 001](adr/001-multi-language-architecture.md) for what was removed and why.
+
+## One event, step by step
+
+`crates/core/src/engine.rs`, in this order:
+
+1. **Exchange.** Orders and cancels that arrived before this event take effect against the
+   last quote known then. After that, the event itself may fill resting orders.
+2. **Ledger and cost analysis.** Fills are booked with exact integer arithmetic and assigned
+   to their parent order.
+3. **Features.** The event updates order-flow memories that decay with time, not with the
+   number of ticks.
+4. **Decision**, every 100 ms at most. Mark to market, check the drawdown, forecast, ask the
+   strategy what it wants working, compare that with what is working, and send the
+   difference through the risk checks.
+
+A new order only reaches the simulated book after the configured latency. It never sees the
+quote that caused it unless that quote is still there when it arrives.
+
+## The simulated exchange
+
+The market does not react to our orders, so results only hold for sizes that are small next
+to the displayed depth. Wherever the data leaves a choice, the less favourable one is taken
+(`crates/core/src/exchange.rs`):
+
+- A resting order joins the queue behind everything displayed at its price. The queue ahead
+  shrinks with trades. Cancellations are assumed to happen behind us, unless the displayed
+  size no longer allows it.
+- Only the best bid and ask are known. An order resting behind them has no known priority
+  and starts last when its price becomes the best.
+- Size displayed at the touch can be used once. The recorded market never saw our trade and
+  goes on showing the size, so an unchanged level has nothing left for us.
+- Within a millisecond, trades come before quotes: a trade carries the time of the book
+  change it caused.
+
+## Risk controls
+
+Every order passes `Risk::check` in the same process, before it can reach the exchange.
+
+| Control | Effect |
+|---|---|
+| Position limit | Counts orders in flight as if they had filled. |
+| Order size, price band, order rate | Refuse the order. |
+| Quote age | No trading on stale quotes. Trades and quotes come over separate connections, and one can die alone. |
+| Drawdown | Loss from the equity peak trips the kill switch. Peak and switch survive restarts. |
+| Kill and pause | Close the position and stop. `resume` does not release a kill; `rearm` does. |
+| Shabbat | Positions are closed before the pause begins. During it nothing is sent and nothing can fill. |
+
+An order that only reduces the position is not refused for its size, for the position limit
+or by the kill switch, and its price band is measured from the touch. A limit can therefore
+never lock a position in.
+
+## What the tests guarantee
+
+| Property | Where |
+|---|---|
+| Changing the future changes nothing before it | `crates/core/tests/causality.rs` |
+| Same events, same bits | `crates/core/tests/causality.rs` |
+| Every fill was possible: latency, price, queue, displayed size | `crates/core/tests/fills.rs` |
+| The position limit holds for random strategies, latencies and interruptions | `crates/core/tests/limits.rs` |
+| Equity equals initial + realized + unrealized − fees, to the last digit | `crates/core/tests/limits.rs`, `ledger.rs` |
+| Pause, kill, drawdown, dead feed and Shabbat do what they say | `crates/core/tests/controls.rs` |
+| Bad data and bad configuration are refused or ignored, never a panic | `crates/core/tests/input.rs` |
+| A planted signal is found, and noise is not | `crates/core/tests/signal.rs` |
+| Reconnects, control commands, restarts, shutdown | `crates/live/tests/service.rs` |
+
+## The live service
+
+One process and one engine thread that owns every book. A *book* is one paper account: one
+symbol traded by one execution policy.
+
+- **Feeds.** Two WebSocket connections, no API key, no REST call. Prices and sizes are
+  parsed straight into integer ticks and lots.
+- **Order of events.** Trades arrive later than the book changes they caused. Taken as they
+  arrive, one trade would shorten the simulated queue twice and passive orders would look
+  better than they are. Events therefore wait 0.5 s and are processed by exchange time, in
+  the order the backtester uses. Fills are computed in exchange time, so the wait does not
+  change the simulated latency.
+- **Gaps.** After a reconnect, features restart from cold and need ten minutes. Meanwhile a
+  book cancels its orders, keeps its position and trades nothing. Limits stay active.
+- **State.** Fills, parent orders and the account are written to SQLite in one transaction. A
+  saved account for another contract size is refused, not overwritten.
+- **Reading.** HTTP handlers see snapshots published four times a second. They never touch an
+  engine.
+
+There is no code path that sends a real order. See
+[ADR 002](adr/002-paper-trading-only.md).
