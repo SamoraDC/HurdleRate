@@ -153,6 +153,7 @@ def convert_book(zip_path: Path, inst: Instrument) -> tuple[pa.Table, dict]:
     del uid
     raw = {c: raw.pop(c)[order] for c in list(raw)}
     ts, delay = raw["ts"], raw.pop("delay")
+    empty = int(np.sum((raw["bid_qty"] <= 0) | (raw["ask_qty"] <= 0)))
     if np.any(np.diff(ts) < 0):
         raise ValueError(f"{zip_path.name}: exchange time not monotonic after sorting")
     spread = raw["ask_px"] - raw["bid_px"]
@@ -162,6 +163,7 @@ def convert_book(zip_path: Path, inst: Instrument) -> tuple[pa.Table, dict]:
         "out_of_order_frac": out_of_order,
         "duplicates": int(dup.sum()),
         "crossed": int(np.sum(spread <= 0)),
+        "one_sided": empty,
         "max_gap_ms": int(np.max(np.diff(ts))),
         "publish_delay_ms_p50_p99": [float(v) for v in np.percentile(delay, [50, 99])],
         "spread_ticks_mean": float(np.mean(spread)),

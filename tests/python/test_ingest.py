@@ -2,6 +2,7 @@ import zipfile
 
 import numpy as np
 import pytest
+
 from orpflow.config import Instrument, sample
 from orpflow.data.ingest import convert_book, convert_trades, to_units
 

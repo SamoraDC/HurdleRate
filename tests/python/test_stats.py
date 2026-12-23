@@ -1,7 +1,8 @@
 import numpy as np
 import pytest
-from orpflow import stats
 from scipy import stats as sps
+
+from orpflow import stats
 
 
 def rng():

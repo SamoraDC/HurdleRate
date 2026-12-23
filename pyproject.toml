@@ -27,6 +27,7 @@ features = ["pyo3/extension-module"]
 [tool.ruff]
 line-length = 100
 extend-exclude = ["legacy"]
+src = ["python"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "NPY", "RUF"]

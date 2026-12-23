@@ -1,0 +1,292 @@
+"""Turns the study results into the tables and figures shown in the documentation.
+
+Nothing in the documentation is typed by hand: every number comes from
+``reports/research/*.json`` through this module, between marker comments.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+from orpflow import stats
+from orpflow.config import ROOT, load_toml
+from orpflow.studies.suite import fees
+
+RESULTS = ROOT / "reports" / "research"
+FIGURES = ROOT / "docs" / "figures"
+DOCUMENTS = (ROOT / "README.md", ROOT / "docs" / "strategies.md")
+
+BLUE, ORANGE, AQUA = "#257de0", "#f47230", "#00b894"
+INK, MUTED, GRID, GRAY = "#191919", "#666666", "#e6e6e6", "#b4b4b4"
+
+# A standalone strategy is promoted only if it clears all three.
+MIN_DEFLATED_SHARPE = 0.95
+MAX_OVERFITTING = 0.2
+TIER_NAMES = {"base": "base", "top": "top VIP"}
+
+
+@dataclass(frozen=True)
+class Results:
+    dev: dict
+    holdout: dict
+
+    @property
+    def symbols(self) -> list[str]:
+        return list(self.dev["symbols"])
+
+    def split(self, name: str) -> dict:
+        return getattr(self, name)["symbols"]
+
+    def strategy(self, split: str, symbol: str, name: str, metric: str) -> np.ndarray:
+        return np.array(self.split(split)[symbol]["strategies"][name][metric])
+
+
+def load() -> Results:
+    return Results(*(json.loads((RESULTS / f"{s}.json").read_text()) for s in ("dev", "holdout")))
+
+
+def _table(header: list[str], rows: list[list[str]]) -> str:
+    align = ["---"] + ["---:"] * (len(header) - 1)
+    return "\n".join("| " + " | ".join(r) + " |" for r in [header, align, *rows])
+
+
+def _interval(x: np.ndarray, digits: int = 2) -> str:
+    t = stats.mean_test(x)
+    return f"{t.mean:+.{digits}f} [{t.lo:+.{digits}f}, {t.hi:+.{digits}f}]"
+
+
+def signal_table(r: Results) -> str:
+    h = str(load_toml("study.toml")["horizon_s"])
+    rows = []
+    for symbol in r.symbols:
+        cells = [symbol]
+        for split in ("dev", "holdout"):
+            s = r.split(split)[symbol]["signal"]["horizon"][h]
+            t = stats.mean_test(np.array(s["ic"]))
+            cells += [f"{t.mean:.3f}", f"{t.t:.1f}", f"{np.mean(s['slope']):.2f}"]
+        rows.append(cells)
+    header = ["", "IC, dev", "t", "slope", "IC, holdout", "t", "slope"]
+    return _table(header, rows)
+
+
+def ablation_table(r: Results) -> str:
+    names = ["all", "only queue", "only ofi", "only momentum", "only flow", "without queue"]
+    rows = []
+    for symbol in r.symbols:
+        a = r.split("dev")[symbol]["ablation"]
+        rows.append([symbol, *(f"{np.mean(a[n]):.3f}" for n in names)])
+    return _table(["IC, dev", *names], rows)
+
+
+def execution_policies() -> dict[str, tuple[str, str]]:
+    """Label -> (configuration, saving metric)."""
+    timed = f"exec/timed_{load_toml('study.toml')['timing_bps']:.1f}"
+    return {
+        "Timed crossing, any fee tier": (timed, "saving_bps_base"),
+        "Passive, base fees": ("exec/passive", "saving_bps_base"),
+        "Passive, top VIP fees": ("exec/passive", "saving_bps_top"),
+        "Passive, before fees": ("exec/passive", "saving_bps_none"),
+        "Opposite of the signal": ("exec/reversed_0.0", "saving_bps_base"),
+    }
+
+
+def execution_table(r: Results) -> str:
+    rows = []
+    for label, (name, metric) in execution_policies().items():
+        for symbol in r.symbols:
+            splits = [_interval(r.strategy(s, symbol, name, metric)) for s in ("dev", "holdout")]
+            rows.append([label, symbol, *splits])
+    return _table(["Saving per order, bps", "", "dev", "holdout"], rows)
+
+
+def standalone_names(r: Results) -> list[str]:
+    names = r.split("dev")[r.symbols[0]]["strategies"]
+    return [n for n in names if n.startswith(("taker/", "maker/"))]
+
+
+def gate(dev: np.ndarray, holdout: np.ndarray) -> dict:
+    """Promotion decision for a family of configurations.
+
+    Both inputs hold net P&L with one row per day and one column per configuration. The
+    best one on the development days has to beat what luck alone would give the best of
+    that many tries, the selection must not be overfitted, and the holdout has to agree.
+    """
+    sharpes = np.array([stats.sharpe(c) for c in dev.T])
+    best = int(np.argmax(sharpes))
+    confirm = stats.mean_test(holdout[:, best])
+    out = {
+        "best": best,
+        "sharpe": float(sharpes[best]),
+        "deflated": stats.deflated_sharpe(dev[:, best], sharpes),
+        "overfitting": stats.backtest_overfitting(dev),
+        "holdout": confirm,
+    }
+    out["promoted"] = bool(
+        out["deflated"] >= MIN_DEFLATED_SHARPE
+        and out["overfitting"] <= MAX_OVERFITTING
+        and confirm.lo > 0
+    )
+    return out
+
+
+def gate_table(r: Results) -> str:
+    names, rows = standalone_names(r), []
+    for tier in fees():
+        for symbol in r.symbols:
+            dev, holdout = (
+                np.column_stack([r.strategy(s, symbol, n, f"net_usd_{tier.name}") for n in names])
+                for s in ("dev", "holdout")
+            )
+            g = gate(dev, holdout)
+            rows.append(
+                [
+                    f"{symbol}, {TIER_NAMES[tier.name]} fees",
+                    names[g["best"]],
+                    f"{g['sharpe']:.1f}",
+                    f"{g['deflated']:.2f}",
+                    f"{g['overfitting']:.2f}",
+                    f"{g['holdout'].mean:+,.0f} [{g['holdout'].lo:+,.0f}, {g['holdout'].hi:+,.0f}]",
+                    "promoted" if g["promoted"] else "rejected",
+                ]
+            )
+    header = ["", "best on dev", "Sharpe, dev", "DSR", "PBO", "holdout, USD per day", "verdict"]
+    return _table(header, rows)
+
+
+def edge_table(r: Results) -> str:
+    """Gross edge of the aggressive strategy next to the fee it would have to pay."""
+    tiers = {f.name: f.taker for f in fees()}
+    rows = []
+    for symbol in r.symbols:
+        gross = {
+            n: stats.mean_test(r.strategy("holdout", symbol, n, "gross_bps"))
+            for n in standalone_names(r)
+            if n.startswith("taker/")
+        }
+        best = max(gross, key=lambda n: gross[n].mean)
+        cells = [symbol, best, f"{gross[best].mean:+.2f}"]
+        rows.append([*cells, f"{tiers['top']:.1f}", f"{tiers['base']:.1f}"])
+    header = ["", "best threshold", "gross edge", "taker fee, top VIP", "taker fee, base"]
+    return _table(header, rows)
+
+
+def _axes(ax, title: str, xlabel: str, ylabel: str = "") -> None:
+    ax.set_title(title, loc="left", fontsize=11, color=INK, pad=10)
+    ax.set_xlabel(xlabel, color=MUTED, fontsize=9)
+    ax.set_ylabel(ylabel, color=MUTED, fontsize=9)
+    ax.tick_params(colors=MUTED, labelsize=9, length=0)
+    ax.grid(color=GRID, linewidth=0.8)
+    ax.set_axisbelow(True)
+    for side in ax.spines.values():
+        side.set_visible(False)
+
+
+def signal_figure(r: Results, path: Path) -> None:
+    import matplotlib.pyplot as plt
+
+    colors = dict(zip(r.symbols, (BLUE, ORANGE, AQUA), strict=True))
+    fig, axes = plt.subplots(1, 3, figsize=(12, 3.9))
+    line = {"linewidth": 2, "solid_capstyle": "round", "marker": "o", "markersize": 6}
+    line |= {"markeredgecolor": "white", "markeredgewidth": 1.2}
+    for symbol, color in colors.items():
+        s = r.split("holdout")[symbol]["signal"]
+        for ax, key in ((axes[0], "horizon"), (axes[1], "latency")):
+            x = [float(k) for k in s[key]]
+            ax.plot(x, [np.mean(v["ic"]) for v in s[key].values()], color=color, **line)
+        c = s["calibration"]
+        axes[2].plot(c["forecast_bps"], c["realized_bps"], color=color, label=symbol, **line)
+    _axes(axes[0], "Forecast power by horizon", "forecast horizon, seconds", "IC")
+    axes[0].set_xscale("log")
+    axes[0].set_xticks([1, 10, 60, 300], ["1", "10", "60", "300"])
+    axes[0].minorticks_off()
+    _axes(axes[1], "Forecast power by latency", "latency, ms (5 s horizon)", "IC")
+    for ax in axes[:2]:
+        ax.set_ylim(0, 0.23)
+        ax.set_yticks([0, 0.05, 0.1, 0.15, 0.2])
+    lim = 1.15 * max(abs(v) for line_ in axes[2].lines for v in line_.get_xdata())
+    axes[2].plot([-lim, lim], [-lim, lim], color=MUTED, linewidth=1.5, dashes=(4, 3), zorder=1)
+    axes[2].text(0, -lim * 0.85, "dashed: perfect calibration", color=MUTED, fontsize=8.5)
+    _axes(axes[2], "Calibration", "forecast, bps (deciles)", "realized, bps")
+    handles, labels = axes[2].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="upper left", ncols=3, frameon=False, labelcolor=INK)
+    fig.tight_layout(rect=(0, 0, 1, 0.92), w_pad=2.5)
+    fig.savefig(path)
+    plt.close(fig)
+
+
+def execution_figure(r: Results, path: Path) -> None:
+    import matplotlib.pyplot as plt
+
+    policies = {k: v for k, v in execution_policies().items() if k != "Passive, before fees"}
+    fig, axes = plt.subplots(1, 3, figsize=(12, 3.5), sharey=True, sharex=True)
+    for ax, symbol in zip(axes, r.symbols, strict=True):
+        for i, (name, metric) in enumerate(policies.values()):
+            for split, color, dy in (("dev", GRAY, 0.16), ("holdout", BLUE, -0.16)):
+                t = stats.mean_test(r.strategy(split, symbol, name, metric))
+                y = -i + dy
+                ax.plot([t.lo, t.hi], [y, y], color=color, linewidth=2, solid_capstyle="round")
+                marks = {"markersize": 8, "markeredgecolor": "white", "markeredgewidth": 1.5}
+                label = {"dev": "development, 16 days", "holdout": "holdout, 10 days"}[split]
+                ax.plot(t.mean, y, "o", color=color, label=label if i == 0 else None, **marks)
+                if split == "holdout":
+                    # Away from zero, so that the label never sits on the reference line.
+                    end, gap, align = (t.hi, 7, "left") if t.mean > 0 else (t.lo, -7, "right")
+                    ax.annotate(
+                        f"{t.mean:+.2f}",
+                        (end, y),
+                        xytext=(gap, 0),
+                        textcoords="offset points",
+                        va="center",
+                        ha=align,
+                        fontsize=9,
+                        color=INK,
+                    )
+        ax.axvline(0, color=MUTED, linewidth=1.2, zorder=1)
+        ax.set_yticks([-i for i in range(len(policies))], list(policies), color=INK)
+        ax.set_xlim(-1.0, 2.9)
+        _axes(ax, symbol, "saving per order against crossing on arrival, bps")
+        ax.tick_params(axis="y", labelsize=9.5, labelcolor=INK)
+        ax.grid(axis="y", visible=False)
+    handles, labels = axes[0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="upper left", ncols=2, frameon=False, labelcolor=INK)
+    fig.tight_layout(rect=(0, 0, 1, 0.92), w_pad=1.5)
+    fig.savefig(path)
+    plt.close(fig)
+
+
+TABLES: dict[str, Callable[[Results], str]] = {
+    "signal": signal_table,
+    "ablation": ablation_table,
+    "edge": edge_table,
+    "gate": gate_table,
+    "execution": execution_table,
+}
+
+
+def fill(text: str, r: Results) -> str:
+    """Replace the content between ``<!-- RESULT name -->`` and ``<!-- /RESULT -->``."""
+
+    def block(m: re.Match[str]) -> str:
+        return f"<!-- RESULT {m[1]} -->\n{TABLES[m[1]](r)}\n<!-- /RESULT -->"
+
+    return re.sub(r"<!-- RESULT (\w+) -->.*?<!-- /RESULT -->", block, text, flags=re.S)
+
+
+def write() -> None:
+    import matplotlib
+
+    matplotlib.use("svg")
+    # Reproducible files: text as outlines, fixed identifiers, no creation date.
+    matplotlib.rcParams.update({"svg.hashsalt": "orpflow", "font.family": "DejaVu Sans"})
+    r = load()
+    FIGURES.mkdir(parents=True, exist_ok=True)
+    signal_figure(r, FIGURES / "signal.svg")
+    execution_figure(r, FIGURES / "execution.svg")
+    for path in DOCUMENTS:
+        path.write_text(fill(path.read_text(), r))

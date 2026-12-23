@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def data_dir() -> Path:
-    """Tick store location. Override with ORPFLOW_DATA (tens of GB are needed)."""
+    """Tick store location. Override with ORPFLOW_DATA. The full sample takes 6 GB."""
     return Path(os.environ.get("ORPFLOW_DATA", ROOT / "data"))
 
 

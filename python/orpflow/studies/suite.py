@@ -106,6 +106,7 @@ def backtest_day(job: Job) -> dict[str, dict[str, float]]:
         if name.startswith("exec/"):
             row["orders"] = float(len(r.parents["start"]))
             row["maker_share"] = float(r.parents["maker_share"].mean())
+            row["unfilled"] = 1.0 - float(r.parents["filled"].sum() / r.parents["qty"].sum())
             for f in [NO_FEES, *fees()]:
                 row[f"cost_bps_{f.name}"] = float(r.execution_cost(f).mean())
                 row[f"saving_bps_{f.name}"] = float(r.execution_saving(f).mean())

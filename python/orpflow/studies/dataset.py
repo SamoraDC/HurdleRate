@@ -7,11 +7,12 @@ order based on them could trade.
 
 from __future__ import annotations
 
+import hashlib
 import os
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from datetime import date
-from functools import cached_property
+from functools import cache, cached_property
 from pathlib import Path
 
 import numpy as np
@@ -68,8 +69,17 @@ def _build(symbol: str, day: date, path: Path) -> None:
     tmp.rename(path)
 
 
+@cache
+def _code_version() -> str:
+    """Digest of the code that computes a panel, so that a change to it never reads old files."""
+    digest = hashlib.sha256()
+    for path in (_core.__file__, __file__):
+        digest.update(Path(path).read_bytes())
+    return digest.hexdigest()[:12]
+
+
 def _cache_path(symbol: str, day: date) -> Path:
-    return data_dir() / "features" / f"{GRID_MS}ms" / symbol / f"{day}.npz"
+    return data_dir() / "features" / _code_version() / symbol / f"{day}.npz"
 
 
 def build(symbols: tuple[str, ...], days: tuple[date, ...]) -> None:

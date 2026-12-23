@@ -42,9 +42,12 @@ def _fingerprint() -> str:
     return digest.hexdigest()[:16]
 
 
-def cmd_freeze(_: argparse.Namespace) -> int:
+def cmd_freeze(args: argparse.Namespace) -> int:
     from orpflow.studies.suite import freeze
 
+    if (RESULTS / "holdout.json").exists() and not args.again:
+        print("The holdout has been opened with the current model. Pass --again to replace it.")
+        return 1
     freeze()
     print(f"frozen: {_fingerprint()}")
     return 0
@@ -66,6 +69,13 @@ def cmd_study(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_report(_: argparse.Namespace) -> int:
+    from orpflow.studies.report import write
+
+    write()
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="orpflow")
     sub = p.add_subparsers(dest="command", required=True)
@@ -79,7 +89,10 @@ def main(argv: list[str] | None = None) -> int:
     q.add_argument("--again", action="store_true", help="overwrite an existing holdout result")
     q.set_defaults(run=cmd_study)
     q = sub.add_parser("freeze", help="fit the traded model on all development days")
+    q.add_argument("--again", action="store_true", help="replace a model already evaluated")
     q.set_defaults(run=cmd_freeze)
+    q = sub.add_parser("report", help="refresh the tables and figures in the documentation")
+    q.set_defaults(run=cmd_report)
     args = p.parse_args(argv)
     return args.run(args)
 

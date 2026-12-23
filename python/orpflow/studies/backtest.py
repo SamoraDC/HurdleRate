@@ -69,7 +69,7 @@ class Setup:
 @dataclass(frozen=True)
 class Run:
     fills: dict[str, np.ndarray]
-    parents: dict[str, np.ndarray]  # completed parent orders, costs before fees
+    parents: dict[str, np.ndarray]  # parent orders, costs before fees
     equity: dict[str, np.ndarray]
     counters: dict[str, int]
     notional: np.ndarray  # quote currency, per fill

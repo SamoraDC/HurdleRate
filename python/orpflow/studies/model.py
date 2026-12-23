@@ -48,6 +48,9 @@ def expanding_fits(p: Panel, horizon_s: int, latency_ms: int = LATENCY_MS) -> di
     r = p.returns[latency_ms, horizon_s].astype(float)
     first = np.concatenate(p.rows[:MIN_TRAIN_DAYS])
     scale = p.x[first].std(axis=0, dtype=float)
+    if not np.all(scale > 0):
+        dead = [FEATURES[i] for i in np.flatnonzero(~(scale > 0))]
+        raise ValueError(f"features do not vary in the first training days: {dead}")
     limit = TARGET_CLIP_SD * np.nanstd(r[first])
     n = p.x.shape[1]
     gram, moment, fits = np.zeros((n, n)), np.zeros(n), {}
