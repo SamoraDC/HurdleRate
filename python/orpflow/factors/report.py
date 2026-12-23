@@ -1,0 +1,237 @@
+"""Tables and figures of the factor study, made from its two result files."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+from orpflow import stats
+from orpflow.config import ROOT, load_toml
+
+RESULTS = ROOT / "reports" / "research"
+SPLITS = ("dev", "holdout")
+YEAR = stats.DAYS_PER_YEAR
+NAMES = {
+    "blend/boosted": "**Blend: learned model, trends, carry trade**",
+    "blend/with fundamentals": "Blend with fundamentals as a fourth part",
+    "blend/composite": "Blend with the plain factor average instead",
+    "model/boosted": "Factor model, learned (boosted trees)",
+    "model/walk_forward": "Factor model, linear premia",
+    "model/composite": "Factor model, plain average",
+    "factor/momentum": "Momentum, three weeks",
+    "factor/near_high": "Distance to the four-week high",
+    "factor/technical": "Technical trend indicators",
+    "factor/carry": "Low funding",
+    "factor/low_volatility": "Low volatility",
+    "factor/low_max": "No extreme day",
+    "factor/taker_flow": "Buying pressure by takers",
+    "fundamental/composite": "Fundamentals, average of the three below",
+    "fundamental/fees_to_cap": "Value: fees to market cap",
+    "fundamental/fee_growth": "Growth of fees",
+    "fundamental/low_dilution": "Few new coins issued",
+    "reversal/week": "Mean reversion, one week",
+    "reversal/quiet_day": "Mean reversion, one day, quiet volume",
+    "trend/market": "Market or cash, by its trend",
+    "trend/own": "Trend of each coin, 28 days",
+    "trend/horizons": "Trend of each coin, 7 to 56 days",
+    "carry/btc_eth": "Carry trade, BTC and ETH",
+    "carry/ten_coins": "Carry trade, ten coins",
+    "benchmark/market": "Holding the market",
+}
+GROUPS = {
+    "Combinations": ("blend/", "model/"),
+    "Momentum and trend": ("factor/momentum", "factor/near_high", "factor/technical", "trend/"),
+    "Other factors": ("factor/carry", "factor/low", "factor/taker"),
+    "Fundamentals": ("fundamental/",),
+    "Mean reversion": ("reversal/",),
+    "Carry trade": ("carry/",),
+    "For comparison": ("benchmark/",),
+}
+
+
+@dataclass(frozen=True)
+class FactorResults:
+    dev: dict
+    holdout: dict
+
+    def split(self, name: str) -> dict:
+        return getattr(self, name)
+
+    def net(self, split: str, strategy: str) -> tuple[np.ndarray, np.ndarray]:
+        """Days and daily net returns of a strategy, from its first position on."""
+        s = self.split(split)["strategies"][strategy]
+        x = np.array(s["net_bps"]) / 1e4
+        return np.datetime64(s["first"]) + np.arange(len(x)).astype("timedelta64[D]"), x
+
+
+def load() -> FactorResults | None:
+    """Both splits, or nothing while the holdout has not been opened."""
+    paths = [RESULTS / f"factors_{s}.json" for s in SPLITS]
+    if not all(p.exists() for p in paths):
+        return None
+    return FactorResults(*(json.loads(p.read_text()) for p in paths))
+
+
+def _percent(x: float, digits: int = 1) -> str:
+    return f"{100 * x:+.{digits}f}%"
+
+
+def _yearly(x: np.ndarray) -> str:
+    t = stats.mean_test(x)
+    return f"{_percent(t.mean * YEAR)} [{100 * t.lo * YEAR:+.0f}, {100 * t.hi * YEAR:+.0f}]"
+
+
+def drawdown(x: np.ndarray) -> float:
+    """Largest fall of the sum of returns from its highest point."""
+    total = np.concatenate([[0.0], np.cumsum(x)])
+    return float((np.maximum.accumulate(total) - total).max())
+
+
+def strategy_rows(r: FactorResults) -> tuple[list[str], list[list[str]]]:
+    header = ["", "dev, a year", "Sharpe", "holdout, a year [95%]", "Sharpe", "worst fall"]
+    rows = []
+    for title, prefixes in GROUPS.items():
+        rows.append([f"*{title}*", "", "", "", "", ""])
+        for name, label in NAMES.items():
+            if not name.startswith(prefixes) or name not in r.dev["strategies"]:
+                continue
+            dev, holdout = (r.net(s, name)[1] for s in SPLITS)
+            cells = [_percent(dev.mean() * YEAR), f"{stats.sharpe(dev):.2f}"]
+            cells += [_yearly(holdout), f"{stats.sharpe(holdout):.2f}"]
+            rows.append([label, *cells, _percent(-drawdown(holdout))])
+    return header, rows
+
+
+def gate(r: FactorResults, name: str) -> dict:
+    """The promotion rule of the first study, for a strategy that was named in advance."""
+    cfg = load_toml("factors.toml")["evaluation"]
+    dev, holdout = (r.net(s, name) for s in SPLITS)
+    others = [n for n in r.dev["strategies"] if not n.startswith("benchmark/")]
+    first = max(r.net("dev", n)[0][0] for n in others)
+    table = np.column_stack([x[d >= first] for d, x in (r.net("dev", n) for n in others)])
+    t = stats.mean_test(holdout[1])
+    out = {
+        "sharpe": stats.sharpe(dev[1]),
+        "deflated": stats.deflated_sharpe(dev[1], cfg["configurations_tried"]),
+        "overfitting": stats.backtest_overfitting(table),
+        "holdout": t,
+        "holdout_sharpe": stats.sharpe(holdout[1]),
+    }
+    limits = (
+        out["deflated"] >= cfg["min_deflated_sharpe"],
+        out["overfitting"] <= cfg["max_overfitting"],
+    )
+    return out | {"promoted": bool(all(limits) and t.lo > 0)}
+
+
+def gate_rows(r: FactorResults) -> tuple[list[str], list[list[str]]]:
+    header = ["", "Sharpe, dev", "DSR", "PBO", "holdout, a year [95%]", "verdict"]
+    rows = []
+    for name in load_toml("factors.toml")["evaluation"]["candidates"]:
+        g = gate(r, name)
+        numbers = [f"{g['sharpe']:.2f}", f"{g['deflated']:.2f}", f"{g['overfitting']:.2f}"]
+        verdict = "promoted" if g["promoted"] else "rejected"
+        rows.append([NAMES[name], *numbers, _yearly(r.net("holdout", name)[1]), verdict])
+    return header, rows
+
+
+def year_rows(r: FactorResults) -> tuple[list[str], list[list[str]]]:
+    """Net return and Sharpe ratio by calendar year. 2024 is split where the holdout begins."""
+    shown = ("blend/boosted", "model/boosted", "trend/horizons", "carry/ten_coins")
+    periods = {}
+    for split in SPLITS:
+        for y in range(2020, 2027):
+            label = str(y) if y != 2024 else f"2024, {'first' if split == 'dev' else 'second'} half"
+            periods[label, split] = y
+    header = ["", *(NAMES[n].strip("*") for n in shown)]
+    rows = []
+    for (label, split), y in periods.items():
+        cells = []
+        for name in shown:
+            days, x = r.net(split, name)
+            x = x[days.astype("datetime64[Y]").astype(int) + 1970 == y]
+            cells.append(
+                f"{_percent(x.mean() * YEAR)} ({stats.sharpe(x):.1f})" if len(x) > 60 else ""
+            )
+        if any(cells):
+            rows.append([label, *cells])
+    return header, rows
+
+
+def cost_rows(r: FactorResults) -> tuple[list[str], list[list[str]]]:
+    header = [
+        "holdout, a year",
+        "price",
+        "funding",
+        "fees",
+        "spread",
+        "impact",
+        "net",
+        "traded a day",
+    ]
+    rows = []
+    for name in ("blend/boosted", "model/boosted", "trend/horizons", "carry/ten_coins"):
+        y = r.holdout["strategies"][name]["yearly"]
+        cells = [_percent(y["price"]), _percent(y["funding"])]
+        cells += [_percent(-y[k]) for k in ("fees", "spread", "impact")]
+        net = r.net("holdout", name)[1].mean() * YEAR
+        rows.append(
+            [NAMES[name].strip("*"), *cells, _percent(net), f"{100 * y['turnover'] / YEAR:.0f}%"]
+        )
+    return header, rows
+
+
+def variant_rows(r: FactorResults) -> tuple[list[str], list[list[str]]]:
+    names = {"blend/boosted": "blend", "model/boosted": "learned model"}
+    header = ["Sharpe ratio", *(f"{label}, {s}" for label in names.values() for s in SPLITS)]
+    labels = r.dev["variants"]["blend/boosted"]
+    rows = [
+        [v, *(f"{r.split(s)['variants'][n][v]['sharpe']:.2f}" for n in names for s in SPLITS)]
+        for v in labels
+    ]
+    return header, rows
+
+
+def growth_figure(r: FactorResults, path: Path) -> None:
+    """Sum of net returns of the blend and its three parts, development and holdout."""
+    import matplotlib.pyplot as plt
+
+    from orpflow.studies.report import AQUA, BLUE, GRAY, INK, MUTED, ORANGE, _axes, _save
+
+    parts = {
+        "blend/boosted": ("Blend", BLUE),
+        "model/boosted": ("Learned model", ORANGE),
+        "trend/horizons": ("Trends", AQUA),
+        "carry/ten_coins": ("Carry trade", GRAY),
+    }
+    fig, ax = plt.subplots(figsize=(10, 4.4))
+    start = r.net("dev", "blend/boosted")[0][0]
+    border = np.datetime64(r.holdout["first"])
+    for name, (label, color) in parts.items():
+        (d0, x0), (d1, x1) = (r.net(s, name) for s in SPLITS)
+        days = np.concatenate([d0[d0 >= start], d1])
+        total = 100 * np.cumsum(np.concatenate([x0[d0 >= start], x1]))
+        width = 2.4 if name == "blend/boosted" else 1.6
+        ax.plot(days, total, color=color, linewidth=width, label=label, solid_capstyle="round")
+    ax.axvline(border, color=MUTED, linewidth=1.2, dashes=(4, 3))
+    note = {"fontsize": 9, "color": MUTED, "va": "top", "xycoords": ("data", "axes fraction")}
+    ax.annotate(
+        "holdout, opened once", (border, 0.98), xytext=(6, 0), textcoords="offset points", **note
+    )
+    _axes(ax, "Net return after fees, spread, impact and funding", "", "sum of daily returns, %")
+    ax.axhline(0, color=MUTED, linewidth=1.0, zorder=1)
+    fig.legend(loc="upper left", ncols=4, frameon=False, labelcolor=INK, bbox_to_anchor=(0.05, 1.0))
+    fig.tight_layout(rect=(0, 0, 1, 0.93))
+    _save(fig, path)
+
+
+ROWS = {
+    "factors": strategy_rows,
+    "factor_gate": gate_rows,
+    "factor_years": year_rows,
+    "factor_costs": cost_rows,
+    "factor_variants": variant_rows,
+}

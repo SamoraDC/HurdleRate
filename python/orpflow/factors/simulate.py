@@ -43,9 +43,11 @@ class Book:
     def net(self) -> np.ndarray:
         return self.price + self.funding - self.fees - self.spread - self.impact
 
-    def scaled(self, share: float) -> Book:
-        """The same book as part of a larger capital."""
+    def scaled(self, share: float, start: int = 0) -> Book:
+        """The same book as part of a larger capital, idle before the row ``start``."""
         parts = {f.name: getattr(self, f.name) * share for f in fields(self) if f.name != "days"}
+        for x in parts.values():
+            x[:start] = 0.0
         return Book(days=self.days, **parts)
 
 

@@ -26,9 +26,9 @@ def momentum(m: Market) -> np.ndarray:
     return m.close / lagged(m.close, 21) - 1
 
 
-def near_high(m: Market) -> np.ndarray:
+def near_high(m: Market, days: int = 28) -> np.ndarray:
     """Distance to the highest price of the last four weeks (Ficura, 2023)."""
-    return np.log(m.close / rolling(m.high, 28, "max"))
+    return np.log(m.close / rolling(m.high, days, "max"))
 
 
 def stochastic(m: Market, days: int = 14) -> np.ndarray:

@@ -31,6 +31,8 @@ from orpflow.config import data_dir
 from orpflow.factors import archive
 from orpflow.factors.archive import FUNDING, PERP_BARS, PERP_BARS_BY_DAY, SPOT_BARS
 
+# Yield of three-month Treasury bills: what the money would earn without any strategy.
+BILLS = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DTB3&cosd=2019-12-01"
 HOUR_MS = 3_600_000
 EXEC_HOURS = (0, 1, 4, 12)
 BREAK_HOURS = 48  # without a single trade for this long, the contract has ended
@@ -189,9 +191,18 @@ def build(symbol: str, base: str = PERP_BARS) -> pa.Table:
     return pa.concat_tables(tables).unify_dictionaries() if tables else pa.table({})
 
 
+MULTIPLIERS = {"1000000": 1e6, "1000": 1e3, "1M": 1e6}
+MULTIPLIER = re.compile(r"^(1000000|1000|1M)(?=[A-Z])")
+
+
 def spot_pair(perpetual: str) -> str:
     """Spot symbol of the coin behind a perpetual: 1000SHIBUSDT is quoted per thousand SHIB."""
-    return re.sub(r"^(1000000|1000|1M)(?=[A-Z])", "", perpetual)
+    return MULTIPLIER.sub("", perpetual)
+
+
+def coins_per_unit(perpetual: str) -> float:
+    found = MULTIPLIER.match(perpetual)
+    return MULTIPLIERS[found[1]] if found else 1.0
 
 
 def _missing_days(symbol: str) -> set[str]:
@@ -217,6 +228,7 @@ def refresh(last_month: str, workers: int = 3) -> dict[str, int]:
     # A contract listed after ``last_month`` has a folder in the archive but no file yet.
     perps = [s for s in perps if (root / PERP_BARS / s / "1h").exists()]
     spots = [s for s in spots if (root / SPOT_BARS / s / "1h").exists()]
+    (out / "bills.csv").write_bytes(archive._get(BILLS))
     rows = {}
     with ProcessPoolExecutor(workers) as pool:
         gaps = zip(perps, pool.map(_missing_days, perps, chunksize=8), strict=True)

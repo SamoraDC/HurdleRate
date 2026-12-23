@@ -16,6 +16,7 @@ import numpy as np
 
 from orpflow import stats
 from orpflow.config import ROOT, load_toml
+from orpflow.factors import report as factor_report
 from orpflow.studies.suite import LATENCY_MS, OTHER_LATENCIES_MS, fees, timed
 
 RESULTS = ROOT / "reports" / "research"
@@ -35,6 +36,7 @@ TIER_NAMES = {"base": "base", "top": "top VIP"}
 class Results:
     dev: dict
     holdout: dict
+    factors: factor_report.FactorResults | None
 
     @property
     def symbols(self) -> list[str]:
@@ -48,7 +50,8 @@ class Results:
 
 
 def load() -> Results:
-    return Results(*(json.loads((RESULTS / f"{s}.json").read_text()) for s in ("dev", "holdout")))
+    first_study = (json.loads((RESULTS / f"{s}.json").read_text()) for s in ("dev", "holdout"))
+    return Results(*first_study, factor_report.load())
 
 
 def _minus(text: str) -> str:
@@ -337,6 +340,13 @@ TABLES: dict[str, Callable[[Results], str]] = {
 }
 
 
+def _factor_table(rows: Callable) -> Callable[[Results], str]:
+    return lambda r: _table(*rows(r.factors))
+
+
+TABLES |= {name: _factor_table(rows) for name, rows in factor_report.ROWS.items()}
+
+
 def fill(text: str, r: Results) -> str:
     """Replace the content between ``<!-- RESULT name -->`` and ``<!-- /RESULT -->``."""
 
@@ -356,5 +366,7 @@ def write() -> None:
     FIGURES.mkdir(parents=True, exist_ok=True)
     signal_figure(r, FIGURES / "signal.svg")
     execution_figure(r, FIGURES / "execution.svg")
+    if r.factors:
+        factor_report.growth_figure(r.factors, FIGURES / "factors.svg")
     for path in DOCUMENTS:
         path.write_text(fill(path.read_text(), r))

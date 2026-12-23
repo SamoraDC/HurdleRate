@@ -44,6 +44,32 @@ max_gross = 2.0            # dollars held per dollar of capital, longs plus shor
 capital = 1e6              # dollars
 exec_hour = 1              # the signal is complete at 00:00 UTC, orders fill from 01:00 to 02:00
 
+[evaluation]
+# The strategy whose holdout result decides, named before the holdout was opened. The others are
+# reported, but a good result among them is only a lead for the next study.
+primary = "blend/boosted"
+candidates = ["blend/boosted", "model/boosted", "blend/with fundamentals", "fundamental/composite"]
+configurations_tried = 130 # everything that was run on development data, variants included
+min_deflated_sharpe = 0.95
+max_overfitting = 0.2
+
+[learned]                  # boosted trees; one configuration, chosen before the first run
+first_fit_day = "2020-07-01"
+first_forecast = "2021-07-01"
+refit_days = 91
+horizon_days = 7
+rounds = 300
+seeds = 3                  # the forecast is the average of this many fits
+
+[learned.trees]
+num_leaves = 15
+learning_rate = 0.03
+min_data_in_leaf = 500
+bagging_fraction = 0.5
+bagging_freq = 1
+feature_fraction = 0.5
+lambda_l2 = 10.0
+
 [costs]                    # basis points of the dollars traded, one side
 perp_fee_bps = 5.0         # taker, lowest tier
 spot_fee_bps = 10.0

@@ -159,3 +159,12 @@ def universe(m: Market, size: int, floor: float, days: int = 30) -> np.ndarray:
     typical = np.where(m.alive & paid & (typical >= floor), typical, np.nan)
     rank = np.argsort(np.argsort(-np.nan_to_num(typical), axis=1, kind="stable"), axis=1)
     return np.isfinite(typical) & (rank < size)
+
+
+def bill_yield(days: np.ndarray) -> np.ndarray:
+    """Yearly yield of three-month Treasury bills on each day, the last one known on holidays."""
+    raw = (data_dir() / "factors" / "bills.csv").read_text().split()[1:]
+    quoted = [line.split(",") for line in raw]
+    when = np.array([d for d, y in quoted if y], "datetime64[D]")
+    value = np.array([float(y) for _, y in quoted if y]) / 100
+    return value[np.maximum(np.searchsorted(when, days, side="right") - 1, 0)]

@@ -13,11 +13,12 @@ from functools import cached_property
 
 import numpy as np
 
+from orpflow import stats
 from orpflow.config import load_toml
-from orpflow.factors import signals, trend
+from orpflow.factors import fundamentals, learned, signals, trend
 from orpflow.factors.basis import CarryRule, aligned_spot, cash_and_carry
 from orpflow.factors.costs import trading_costs
-from orpflow.factors.market import YEAR, Market, load, universe, volatility
+from orpflow.factors.market import YEAR, Market, bill_yield, load, universe, volatility
 from orpflow.factors.portfolio import betas, neutral, scores, smooth, to_risk
 from orpflow.factors.premia import combine, factor_returns, walk_forward
 from orpflow.factors.simulate import Book, simulate
@@ -51,11 +52,26 @@ class Study:
     last: date
     setup: Setup = field(default_factory=Setup)
 
+    def varied(self, **changes) -> Study:
+        """The same study with another setup. What the change does not touch is kept."""
+        other = Study(self.last, replace(self.setup, **changes))
+        if not {"size", "exec_hour"} & set(changes):
+            kept = ("m", "spot", "member", "vol", "beta", "factors", "fundamentals", "forecast")
+            other.__dict__.update({k: self.__dict__[k] for k in kept if k in self.__dict__})
+        return other
+
     @cached_property
     def m(self) -> Market:
         exclude = frozenset(CONFIG["universe"]["exclude"])
         first = date.fromisoformat(CONFIG["sample"]["first"])
         return load(self.last, exclude, self.setup.exec_hour, first)
+
+    @cached_property
+    def spot(self) -> Market:
+        """The coins behind the contracts, one column per contract."""
+        first = self.m.days[0].item()
+        coins = load(self.last, frozenset(), self.setup.exec_hour, first, source="spot")
+        return aligned_spot(self.m, coins)
 
     @cached_property
     def member(self) -> np.ndarray:
@@ -82,6 +98,20 @@ class Study:
         out["technical"] = scores(signals.technical(m, u), u)
         return out
 
+    @cached_property
+    def fundamentals(self) -> dict[str, np.ndarray]:
+        """Scores of the fundamental factors, NaN where nothing is known."""
+        return fundamentals.quantamental(self.m, self.member)
+
+    @cached_property
+    def forecast(self) -> np.ndarray:
+        """What the boosted trees expect of each contract over the next week."""
+        x = learned.features(self.m, self.spot, self.member, self.beta)
+        horizon = CONFIG["learned"]["horizon_days"]
+        y = learned.target(self.m, self.member, self.vol, self.beta, horizon)
+        x = np.stack([v.astype(np.float32) for v in x.values()], axis=-1)
+        return learned.predict(x, y, self.member, self.m.days)
+
     def book(self, view: np.ndarray, holding_days: int | None = None) -> Book:
         """Trade a view as a market-neutral book at the target volatility."""
         s = self.setup
@@ -94,9 +124,15 @@ class Study:
     def composite(self, families: dict[str, tuple[str, ...]]) -> np.ndarray:
         """Equal weight to every family, and within a family to every factor."""
         f = self.factors
-        x = [np.nanmean(np.stack([f[n] for n in names]), axis=0) for names in families.values()]
-        x = np.stack(x, axis=-1)
+        x = np.stack([mean_known([f[n] for n in g]) for g in families.values()], axis=-1)
         return combine(x, np.full((len(x), x.shape[-1]), 1 / x.shape[-1]))
+
+
+def mean_known(views: list[np.ndarray]) -> np.ndarray:
+    """Mean of the views that exist for each contract, NaN where there is none."""
+    x = np.stack(views)
+    n = np.isfinite(x).sum(axis=0)
+    return np.divide(np.nansum(x, axis=0), n, out=np.full(n.shape, np.nan), where=n > 0)
 
 
 def _risk() -> dict[str, float]:
@@ -117,9 +153,25 @@ class Result:
     def net(self) -> np.ndarray:
         return self.part("net")
 
+    @property
+    def first(self) -> int:
+        """Row of the first day with a position."""
+        return int(np.argmax(self.part("gross") > 0))
 
-def _single(name: str, holding_days: int | None = None) -> Callable[[Study], Result]:
-    return lambda s: Result((s.book(s.factors[name], holding_days),))
+
+def _single(name: str) -> Callable[[Study], Result]:
+    return lambda s: Result((s.book(s.factors[name]),))
+
+
+def _fundamental(*names: str) -> Callable[[Study], Result]:
+    """Mean score of the fundamental factors that are known for a coin."""
+
+    return lambda s: Result((s.book(mean_known([s.fundamentals[n] for n in names])),))
+
+
+def _week_reversal(s: Study) -> Result:
+    """The week's losers against its winners: mean reversion without any condition."""
+    return Result((s.book(-scores(s.m.close / signals.lagged(s.m.close, 7), s.member)),))
 
 
 def _composite(s: Study) -> Result:
@@ -133,12 +185,17 @@ def _walk_forward(s: Study) -> Result:
     return Result((s.book(combine(x, walk_forward(slopes))),))
 
 
+def _boosted(s: Study) -> Result:
+    return Result((s.book(s.forecast),))
+
+
 def smooth_views(x: np.ndarray, days: int) -> np.ndarray:
     """Exposures as a book renewed in ``days`` tranches holds them."""
     return np.stack([smooth(np.nan_to_num(x[..., k]), days) for k in range(x.shape[-1])], axis=-1)
 
 
 def _quiet_reversal(s: Study) -> Result:
+    """Yesterday's losers, only where volume was quiet, held for one day."""
     return Result((s.book(scores(signals.quiet_reversal(s.m, s.member), s.member), 1),))
 
 
@@ -148,9 +205,15 @@ def _market_trend(s: Study) -> Result:
     return Result((simulate(s.m, w, s.costs, s.setup.capital),))
 
 
-def _own_trend(s: Study) -> Result:
-    w = smooth(trend.own_trend(s.m, s.member, s.vol, size=30), s.setup.holding_days)
-    return Result((simulate(s.m, to_risk(s.m, w, **_risk()), s.costs, s.setup.capital),))
+def _own_trend(*months: int) -> Callable[[Study], Result]:
+    """Average of the trend books that look back over each of these numbers of days."""
+
+    def run(s: Study) -> Result:
+        w = [trend.own_trend(s.m, s.member, s.vol, size=30, days=d) for d in months]
+        w = smooth(np.mean(w, axis=0), s.setup.holding_days)
+        return Result((simulate(s.m, to_risk(s.m, w, **_risk()), s.costs, s.setup.capital),))
+
+    return run
 
 
 def _market(s: Study) -> Result:
@@ -159,13 +222,13 @@ def _market(s: Study) -> Result:
 
 def _carry_trade(rule: CarryRule, only: tuple[str, ...] = ()) -> Callable[[Study], Result]:
     def run(s: Study) -> Result:
-        coins = load(s.last, frozenset(), s.setup.exec_hour, s.m.days[0].item(), source="spot")
-        spot = aligned_spot(s.m, coins)
-        spot_costs = trading_costs(spot, CONFIG["costs"]["spot_fee_bps"], s.setup.cost_scale)
+        spot_costs = trading_costs(s.spot, CONFIG["costs"]["spot_fee_bps"], s.setup.cost_scale)
         member = s.member & np.isin(s.m.names, only) if only else s.member
         floor = CONFIG["universe"]["min_spot_volume"]
         capital = s.setup.capital
-        return Result(cash_and_carry(rule, s.m, spot, member, floor, s.costs, spot_costs, capital))
+        return Result(
+            cash_and_carry(rule, s.m, s.spot, member, floor, s.costs, spot_costs, capital)
+        )
 
     return run
 
@@ -173,22 +236,37 @@ def _carry_trade(rule: CarryRule, only: tuple[str, ...] = ()) -> Callable[[Study
 TEN_COINS = _carry_trade(CarryRule(enter=0.20, leave=0.10, slots=10, margin=0.5))
 
 
-def _blend(s: Study) -> Result:
-    """A third of the capital each in the factor model, trends and the carry trade."""
-    parts = (_composite, _own_trend, TEN_COINS)
-    share = replace(s, setup=replace(s.setup, capital=s.setup.capital / len(parts)))
-    books = [b for run in parts for b in run(share).books]
-    return Result(tuple(b.scaled(1 / len(parts)) for b in books))
+def _blend(*parts: Callable[[Study], Result]) -> Callable[[Study], Result]:
+    """The same share of the capital in each strategy, from the day the last of them starts."""
 
+    def run(s: Study) -> Result:
+        share = s.varied(capital=s.setup.capital / len(parts))
+        results = [part(share) for part in parts]
+        start = max(r.first for r in results)
+        books = [b.scaled(1 / len(parts), start) for r in results for b in r.books]
+        return Result(tuple(books))
+
+    return run
+
+
+HORIZONS = _own_trend(7, 14, 28, 56)
+FUNDAMENTAL = ("fees_to_cap", "fee_growth", "low_dilution")
 
 STRATEGIES: dict[str, Callable[[Study], Result]] = {
-    "model/composite": _composite,
+    "blend/boosted": _blend(_boosted, HORIZONS, TEN_COINS),
+    "blend/with fundamentals": _blend(_boosted, HORIZONS, TEN_COINS, _fundamental(*FUNDAMENTAL)),
+    "blend/composite": _blend(_composite, _own_trend(28), TEN_COINS),
+    "model/boosted": _boosted,
     "model/walk_forward": _walk_forward,
-    "model/blend": _blend,
+    "model/composite": _composite,
     **{f"factor/{n}": _single(n) for names in PRICE_FAMILIES.values() for n in names},
-    "factor/quiet_reversal": _quiet_reversal,
+    "fundamental/composite": _fundamental(*FUNDAMENTAL),
+    **{f"fundamental/{n}": _fundamental(n) for n in FUNDAMENTAL},
+    "reversal/week": _week_reversal,
+    "reversal/quiet_day": _quiet_reversal,
     "trend/market": _market_trend,
-    "trend/own": _own_trend,
+    "trend/own": _own_trend(28),
+    "trend/horizons": HORIZONS,
     "carry/btc_eth": _carry_trade(
         CarryRule(enter=0.10, leave=0.05, slots=2, margin=0.25), ("BTCUSDT", "ETHUSDT")
     ),
@@ -196,27 +274,29 @@ STRATEGIES: dict[str, Callable[[Study], Result]] = {
     "benchmark/market": _market,
 }
 
-# How the main model depends on choices that could have been made differently. None of these is
-# a candidate: they show whether the result hangs on a detail.
-VARIANTS: dict[str, Setup] = {
-    "registered": Setup(),
-    "costs doubled": Setup(cost_scale=2.0),
-    "no costs": Setup(cost_scale=0.0),
-    "traded at 00:00": Setup(exec_hour=0),
-    "traded at 04:00": Setup(exec_hour=4),
-    "traded at 12:00": Setup(exec_hour=12),
-    "50 contracts": Setup(size=50),
-    "200 contracts": Setup(size=200),
-    "held 1 day": Setup(holding_days=1),
-    "held 3 days": Setup(holding_days=3),
-    "held 14 days": Setup(holding_days=14),
-    "held 28 days": Setup(holding_days=28),
-    "dollar neutral only": Setup(beta_neutral=False),
-    "same size for every coin": Setup(equal_risk=False),
-    "100 thousand dollars": Setup(capital=1e5),
-    "10 million dollars": Setup(capital=1e7),
-    "50 million dollars": Setup(capital=5e7),
+# How the result depends on choices that could have been made differently. None of these is a
+# candidate: they show whether it hangs on a detail.
+VARIANTS: dict[str, dict] = {
+    "registered": {},
+    "costs doubled": {"cost_scale": 2.0},
+    "costs tripled": {"cost_scale": 3.0},
+    "no costs": {"cost_scale": 0.0},
+    "100 thousand dollars": {"capital": 1e5},
+    "10 million dollars": {"capital": 1e7},
+    "50 million dollars": {"capital": 5e7},
+    "held 1 day": {"holding_days": 1},
+    "held 3 days": {"holding_days": 3},
+    "held 14 days": {"holding_days": 14},
+    "held 28 days": {"holding_days": 28},
+    "dollar neutral only": {"beta_neutral": False},
+    "same size for every coin": {"equal_risk": False},
+    "traded at 00:00": {"exec_hour": 0},
+    "traded at 04:00": {"exec_hour": 4},
+    "traded at 12:00": {"exec_hour": 12},
+    "50 contracts": {"size": 50},
+    "200 contracts": {"size": 200},
 }
+VARIED = ("blend/boosted", "model/boosted")
 
 
 def period(split: str) -> tuple[date, date]:
@@ -242,8 +322,16 @@ def summary(r: Result, days: np.ndarray, first: date) -> dict:
         "yearly": {p: round(float(r.part(p)[keep].mean()) * YEAR, 4) for p in parts},
         "gross_exposure": round(float(r.part("gross")[keep].mean()), 3),
         "net_exposure": round(float(r.part("net_exposure")[keep].mean()), 3),
+        "bills": round(float(bill_yield(days[keep]).mean()), 5),
     }
     return out
+
+
+def _in_short(r: Result, days: np.ndarray, first: date) -> dict:
+    x = r.net[max(r.first, int(np.searchsorted(days, np.datetime64(first, "D")))) :]
+    t = stats.mean_test(x)
+    yearly = {k: round(v * YEAR, 4) for k, v in (("net", t.mean), ("lo", t.lo), ("hi", t.hi))}
+    return yearly | {"sharpe": round(stats.sharpe(x), 3)}
 
 
 def evaluate(split: str) -> dict:
@@ -253,10 +341,12 @@ def evaluate(split: str) -> dict:
     out = {"split": split, "first": str(first), "last": str(last)}
     out["strategies"] = {n: summary(run(study), days, first) for n, run in STRATEGIES.items()}
     out["slopes"] = _slopes(study, first)
-    out["variants"] = {
-        name: summary(_composite(Study(last, setup)), days, first)
-        for name, setup in VARIANTS.items()
-    }
+    out["variants"] = {n: {} for n in VARIED}
+    for label, changes in VARIANTS.items():
+        varied = study.varied(**changes)
+        for name in VARIED:
+            result = STRATEGIES[name](varied)
+            out["variants"][name][label] = _in_short(result, days, first)
     return out
 
 

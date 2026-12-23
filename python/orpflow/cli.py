@@ -76,6 +76,13 @@ def cmd_panel(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_fundamentals(_: argparse.Namespace) -> int:
+    from orpflow.factors.fundamentals import refresh
+
+    print(f"{refresh()} daily values")
+    return 0
+
+
 def cmd_factors(args: argparse.Namespace) -> int:
     from orpflow.factors.suite import evaluate
 
@@ -114,6 +121,8 @@ def main(argv: list[str] | None = None) -> int:
     q.add_argument("--last-month", default="2026-11", help="YYYY-MM")
     q.add_argument("--workers", type=int, default=3)
     q.set_defaults(run=cmd_panel)
+    q = sub.add_parser("fundamentals", help="download the supply and fees of the coins")
+    q.set_defaults(run=cmd_fundamentals)
     q = sub.add_parser("factors", help="run the factor study on one split")
     q.add_argument("--split", choices=("dev", "holdout"), default="dev")
     q.add_argument("--again", action="store_true", help="overwrite an existing holdout result")
