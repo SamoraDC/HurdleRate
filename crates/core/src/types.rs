@@ -7,6 +7,9 @@ use std::ops::{Add, AddAssign, Neg, Sub, SubAssign};
 
 /// Exchange time, milliseconds since the Unix epoch.
 pub type Ms = i64;
+/// Latest time accepted, in the year 2255. Anything later is corrupt data and would
+/// overflow the arithmetic on times.
+pub const MAX_TS: Ms = 9_000_000_000_000;
 /// Price in units of the instrument's tick.
 pub type Ticks = i64;
 /// Size in units of the instrument's lot; signed when it denotes a position.
@@ -83,6 +86,16 @@ pub enum Event {
     Trade(Trade),
 }
 
+impl Event {
+    /// Invalid events only tell that time has passed.
+    pub fn is_valid(&self) -> bool {
+        match self {
+            Event::Quote(q) => q.is_valid(),
+            Event::Trade(t) => t.px > 0 && t.qty > 0,
+        }
+    }
+}
+
 const NANO: f64 = 1e9;
 
 /// Contract specification. Tick and lot are held in billionths so notionals are exact.
@@ -155,7 +168,8 @@ impl Money {
     }
 
     pub fn to_f64(self) -> f64 {
-        self.0 as f64 / ATTO
+        const UNIT: i128 = ATTO as i128;
+        (self.0 / UNIT) as f64 + (self.0 % UNIT) as f64 / ATTO
     }
 
     pub fn abs(self) -> Self {

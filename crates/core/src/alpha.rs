@@ -47,8 +47,8 @@ impl AlphaModel {
         {
             return Err("scales must be positive and coefficients finite".into());
         }
-        if self.horizon_ms <= 0 || self.clip.is_nan() || self.clip <= 0.0 {
-            return Err("horizon and clip must be positive".into());
+        if !(1..=86_400_000).contains(&self.horizon_ms) || self.clip.is_nan() || self.clip <= 0.0 {
+            return Err("the horizon must be within a day and clip must be positive".into());
         }
         let mut a = Alpha {
             weight: [0.0; N_FEATURES],

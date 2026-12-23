@@ -93,6 +93,7 @@ fn run_backtest<'py>(
     column!(parents, r.parents, "start", |p| p.start);
     column!(parents, r.parents, "side", |p| p.side.sign() as i8);
     column!(parents, r.parents, "qty", |p| p.qty);
+    column!(parents, r.parents, "filled", |p| p.filled);
     column!(parents, r.parents, "cost_bps", |p| p.cost_bps);
     column!(parents, r.parents, "benchmark_bps", |p| p.benchmark_bps);
     column!(parents, r.parents, "maker_share", |p| p.maker_share);

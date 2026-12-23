@@ -14,7 +14,7 @@ use crate::orders::{OrderManager, Take, Targets};
 use crate::risk::{KillReason, Reject, Risk, RiskLimits};
 use crate::strategy::{Context, Strategy, through_touch};
 use crate::tca::{ParentCost, ParentTracker};
-use crate::types::{Event, Instrument, Lots, Money, Ms, Quote, Side};
+use crate::types::{Event, Instrument, Lots, MAX_TS, Money, Ms, Quote, Side};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -34,6 +34,57 @@ pub struct EngineConfig {
     pub model: AlphaModel,
     #[serde(default)]
     pub shabbat: Option<Shabbat>,
+}
+
+/// Largest size accepted anywhere, in lots. Keeps every product far from overflow.
+pub const MAX_LOTS: Lots = 1_000_000_000_000;
+
+impl EngineConfig {
+    /// Refuse values that would overflow, silently disable a control or make no sense.
+    fn check(&self) -> Result<(), String> {
+        let fail = |what: &str| Err(format!("{}: {what}", self.symbol));
+        let within = |x: f64, lo: f64, hi: f64| (lo..=hi).contains(&x); // false for NaN
+        if !within(self.initial_equity, f64::MIN_POSITIVE, 1e15) {
+            return fail("initial equity must be positive and finite");
+        }
+        if !within(self.fees.maker_bps, -1e3, 1e3) || !within(self.fees.taker_bps, -1e3, 1e3) {
+            return fail("fees must be within 1000 bps");
+        }
+        if !(0..=60_000).contains(&self.latency_ms) || !(1..=60_000).contains(&self.decision_ms) {
+            return fail("latency and decision interval must be at most a minute");
+        }
+        let r = &self.risk;
+        if !(1..=MAX_LOTS).contains(&r.max_position) || !(1..=MAX_LOTS).contains(&r.max_order) {
+            return fail("position and order limits must be positive");
+        }
+        if !within(r.price_band_bps, 0.0, 1e4)
+            || !within(r.max_orders_per_sec, 1e-3, 1e6)
+            || !within(r.max_drawdown, 0.0, 1.0)
+            || r.max_quote_age_ms <= 0
+        {
+            return fail("risk limits are out of range");
+        }
+        self.strategy.check().or_else(|e| fail(&e))?;
+        if matches!(self.strategy, Strategy::Executor(e) if e.finishing_ms() <= self.latency_ms) {
+            return fail("the last tenth of the execution window must be longer than the latency");
+        }
+        let Some(shabbat) = self.shabbat else { return Ok(()) };
+        shabbat.check().or_else(|e| fail(&e))?;
+        // Enough for a first order to close the position and a second one for what is left.
+        if shabbat.wind_down_min * 60_000 < 2 * (self.latency_ms + self.decision_ms) {
+            return fail("the wind-down before the pause is too short");
+        }
+        Ok(())
+    }
+}
+
+/// What has to survive a restart.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Checkpoint {
+    pub ledger: Ledger,
+    /// Highest equity seen, from which drawdown is measured.
+    pub peak: Option<Money>,
+    pub killed: Option<KillReason>,
 }
 
 /// A fill together with what it did to the account.
@@ -107,6 +158,7 @@ pub struct Engine {
     now: Ms,
     quote: Option<(Ms, Quote)>,
     last: Option<(Snapshot, f64)>,
+    latency_ms: Ms,
     decision_ms: Ms,
     next_decision: Ms,
     counters: Counters,
@@ -124,9 +176,7 @@ impl Engine {
         if cfg.model.symbol != cfg.symbol {
             return Err(format!("model is for {}, not {}", cfg.model.symbol, cfg.symbol));
         }
-        if cfg.decision_ms <= 0 || cfg.latency_ms < 0 || cfg.initial_equity <= 0.0 {
-            return Err("decision interval, latency and equity must be positive".into());
-        }
+        cfg.check()?;
         let alpha = cfg.model.compile()?;
         let equity = Money::from_f64(cfg.initial_equity);
         Ok(Self {
@@ -135,14 +185,11 @@ impl Engine {
             alpha,
             strategy: cfg.strategy,
             tca: match cfg.strategy {
-                Strategy::Executor(plan) if plan.window_ms > 0 => {
-                    Some(ParentTracker::new(plan, cfg.latency_ms))
-                }
-                Strategy::Executor(_) => return Err("execution window must be positive".into()),
+                Strategy::Executor(plan) => Some(ParentTracker::new(plan, cfg.latency_ms)),
                 _ => None,
             },
             parents: Vec::new(),
-            risk: Risk::new(cfg.risk.clone(), equity),
+            risk: Risk::new(cfg.risk.clone()),
             orders: OrderManager::default(),
             exchange: SimExchange::new(cfg.latency_ms),
             ledger: Ledger::new(inst, cfg.fees, equity),
@@ -153,6 +200,7 @@ impl Engine {
             now: Ms::MIN,
             quote: None,
             last: None,
+            latency_ms: cfg.latency_ms,
             decision_ms: cfg.decision_ms,
             next_decision: Ms::MIN,
             counters: Counters::default(),
@@ -166,13 +214,22 @@ impl Engine {
     /// Process one market event and return the fills it produced.
     pub fn on_event(&mut self, ts: Ms, event: &Event) -> &[Executed] {
         self.executed.clear();
+        if !(0..=MAX_TS).contains(&ts) {
+            return &self.executed;
+        }
         self.now = ts;
         self.counters.events += 1;
-        if let Some(tca) = &mut self.tca {
-            self.parents.extend(tca.on_time(ts, self.quote.as_ref().map(|(_, q)| q)));
+        if self.session_at(ts) == Session::Closed {
+            // Every order expires when the pause begins. The wind-down has already cancelled
+            // them, unless no data arrived while it lasted.
+            self.exchange.expire_resting(ts, &mut self.reports);
         }
         self.exchange.on_event(ts, event, &mut self.reports);
         self.settle();
+        if let Some(tca) = &mut self.tca {
+            let quote = self.quote.as_ref().map(|(_, q)| q);
+            tca.on_time(ts, quote, self.ledger.position(), &mut self.parents);
+        }
         self.features.on_event(ts, event);
         if let Event::Quote(q) = event
             && q.is_valid()
@@ -190,10 +247,13 @@ impl Engine {
         for r in self.reports.drain(..) {
             self.orders.on_report(&r);
             if let Report::Filled { id, fill } = r {
-                let booked = self.ledger.apply(&fill);
                 if let Some(tca) = &mut self.tca {
+                    // The fill may be stamped earlier than the event that revealed it.
+                    let quote = self.quote.as_ref().map(|(_, q)| q);
+                    tca.on_time(fill.ts, quote, self.ledger.position(), &mut self.parents);
                     tca.on_fill(&fill);
                 }
+                let booked = self.ledger.apply(&fill);
                 self.executed.push(Executed {
                     order: id,
                     fill,
@@ -211,10 +271,14 @@ impl Engine {
         self.risk.on_equity(self.ledger.equity(&quote));
         self.last = self.features.snapshot().map(|s| (s, self.alpha.forecast_bps(&s)));
         let forecast = self.last.map(|(_, f)| f);
+        if forecast.is_none() {
+            self.monitor.reset(); // cold features mean the data was interrupted
+        }
         self.monitor.update(ts, quote.mid(), forecast);
 
         let stale = ts - quote_ts > self.risk.limits().max_quote_age_ms;
-        let targets = match self.session_at(ts) {
+        let session = self.session_at(ts);
+        let targets = match session {
             Session::Closed => Targets::default(),
             _ if stale => Targets::default(),
             Session::Open if !self.paused && self.risk.killed().is_none() => match forecast {
@@ -228,7 +292,7 @@ impl Engine {
             },
             _ => self.flatten(&quote),
         };
-        let trading = self.session == Session::Open && !self.paused && self.risk.killed().is_none();
+        let trading = session == Session::Open && !self.paused && self.risk.killed().is_none();
         if (stale || !trading || forecast.is_none())
             && let Some(tca) = &mut self.tca
         {
@@ -237,12 +301,17 @@ impl Engine {
         self.route(ts, &targets, &quote, quote_ts);
     }
 
+    /// Session for what is decided at `ts`. It closes one latency early, so that no order is
+    /// still travelling when the pause begins.
     fn session_at(&mut self, ts: Ms) -> Session {
         if ts >= self.session_until {
             (self.session, self.session_until) =
                 self.shabbat.map_or((Session::Open, Ms::MAX), |s| s.session(ts));
         }
-        self.session
+        match self.session {
+            Session::WindDown if ts + self.latency_ms >= self.session_until => Session::Closed,
+            s => s,
+        }
     }
 
     fn flatten(&self, quote: &Quote) -> Targets {
@@ -284,13 +353,14 @@ impl Engine {
     }
 
     pub fn rearm(&mut self) {
-        let equity = self.equity();
-        self.risk.rearm(equity);
+        self.risk.rearm();
     }
 
-    /// Events may have been missed: features built across the gap would be wrong.
+    /// Events may have been missed: features built across the gap would be wrong, and the
+    /// queue position of resting orders is no longer known.
     pub fn on_gap(&mut self) {
         self.features.reset();
+        self.exchange.on_gap();
         self.monitor.reset();
         self.last = None;
         if let Some(tca) = &mut self.tca {
@@ -307,17 +377,27 @@ impl Engine {
         self.quote.map_or(self.ledger.cash(), |(_, q)| self.ledger.equity(&q))
     }
 
+    /// Mid price of the last valid quote, in ticks.
+    pub fn mid(&self) -> Option<f64> {
+        self.quote.map(|(_, q)| q.mid())
+    }
+
     pub fn ledger(&self) -> &Ledger {
         &self.ledger
     }
 
-    /// Resume from a saved ledger. Refused if it belongs to another contract.
-    pub fn restore(&mut self, ledger: Ledger) -> Result<(), String> {
-        if ledger.instrument() != self.ledger.instrument() {
-            return Err("saved ledger is for a different contract specification".into());
+    pub fn checkpoint(&self) -> Checkpoint {
+        let (peak, killed) = (self.risk.peak(), self.risk.killed());
+        Checkpoint { ledger: self.ledger.clone(), peak, killed }
+    }
+
+    /// Continue from a checkpoint. Refused if it belongs to another contract.
+    pub fn restore(&mut self, c: Checkpoint) -> Result<(), String> {
+        if c.ledger.instrument() != self.ledger.instrument() {
+            return Err("the checkpoint is for a different contract specification".into());
         }
-        self.risk.rearm(ledger.cash());
-        self.ledger = ledger;
+        self.risk.restore(c.peak, c.killed);
+        self.ledger = c.ledger;
         Ok(())
     }
 

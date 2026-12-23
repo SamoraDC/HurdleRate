@@ -13,7 +13,9 @@ pub struct RiskLimits {
     /// Largest absolute position, counting open orders as if they had filled.
     pub max_position: Lots,
     pub max_order: Lots,
-    /// Farthest an order may be priced through the mid, in basis points.
+    /// Farthest an order may be priced through the mid, in basis points. For an order that
+    /// reduces the position it is measured from the touch instead: a wide spread is a
+    /// reason not to open a position, never a reason to be stuck in one.
     pub price_band_bps: f64,
     pub max_orders_per_sec: f64,
     /// Loss from the equity peak, as a fraction of the peak, that trips the kill switch.
@@ -34,7 +36,7 @@ pub enum Reject {
     RateLimit,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum KillReason {
     Drawdown,
@@ -52,16 +54,17 @@ pub struct Exposure {
 #[derive(Debug)]
 pub struct Risk {
     limits: RiskLimits,
-    peak: Money,
+    /// Highest equity seen; `None` until the account has been marked to market.
+    peak: Option<Money>,
     killed: Option<KillReason>,
     tokens: f64,
     refilled_at: Ms,
 }
 
 impl Risk {
-    pub fn new(limits: RiskLimits, equity: Money) -> Self {
+    pub fn new(limits: RiskLimits) -> Self {
         let tokens = limits.max_orders_per_sec.max(1.0);
-        Self { limits, peak: equity, killed: None, tokens, refilled_at: Ms::MIN }
+        Self { limits, peak: None, killed: None, tokens, refilled_at: Ms::MIN }
     }
 
     /// Decide whether `order` may be sent, given the last quote and when it was stamped.
@@ -74,8 +77,10 @@ impl Risk {
     ) -> Result<(), Reject> {
         let NewOrder { side, px, qty, .. } = *order;
         // An order that only shrinks the position must stay possible in every state,
-        // otherwise a tripped limit would lock the risk in.
-        let reducing = exposure.position * side.sign() < 0 && qty <= exposure.position.abs();
+        // otherwise a tripped limit would lock the risk in. It only shrinks it if it does so
+        // even after everything already open on the same side has filled.
+        let open = if side == Side::Buy { exposure.open_buy } else { exposure.open_sell };
+        let reducing = exposure.position * side.sign() < 0 && open + qty <= exposure.position.abs();
         if self.killed.is_some() && !reducing {
             return Err(Reject::Killed);
         }
@@ -94,7 +99,8 @@ impl Risk {
                 return Err(Reject::Position);
             }
         }
-        let through = (px as f64 / quote.mid() - 1.0) * 1e4 * side.sign() as f64;
+        let reference = if reducing { quote.touch(side) as f64 } else { quote.mid() };
+        let through = (px as f64 / reference - 1.0) * 1e4 * side.sign() as f64;
         if through > self.limits.price_band_bps {
             return Err(Reject::PriceBand);
         }
@@ -115,8 +121,9 @@ impl Risk {
 
     /// Update the drawdown control. Returns true when this call tripped the switch.
     pub fn on_equity(&mut self, equity: Money) -> bool {
-        self.peak = self.peak.max(equity);
-        let floor = self.peak.to_f64() * (1.0 - self.limits.max_drawdown);
+        let peak = self.peak.map_or(equity, |p| p.max(equity));
+        self.peak = Some(peak);
+        let floor = peak.to_f64() * (1.0 - self.limits.max_drawdown);
         if self.killed.is_none() && equity.to_f64() < floor {
             self.killed = Some(KillReason::Drawdown);
             return true;
@@ -129,10 +136,20 @@ impl Risk {
         self.killed.get_or_insert(reason);
     }
 
-    /// Clear the switch and measure drawdown from here on.
-    pub fn rearm(&mut self, equity: Money) {
+    /// Clear the switch and measure drawdown from the next valuation on.
+    pub fn rearm(&mut self) {
         self.killed = None;
-        self.peak = equity;
+        self.peak = None;
+    }
+
+    /// Continue from a saved state. Starting afresh instead would make a restart a way
+    /// around the drawdown limit and the switch.
+    pub fn restore(&mut self, peak: Option<Money>, killed: Option<KillReason>) {
+        (self.peak, self.killed) = (peak, killed);
+    }
+
+    pub fn peak(&self) -> Option<Money> {
+        self.peak
     }
 
     pub fn killed(&self) -> Option<KillReason> {
@@ -161,7 +178,7 @@ mod tests {
             max_drawdown: 0.05,
             max_quote_age_ms: 1000,
         };
-        Risk::new(limits, Money::from_f64(1000.0))
+        Risk::new(limits)
     }
 
     fn send(
@@ -188,6 +205,15 @@ mod tests {
         assert_eq!(send(&mut r, 0, Side::Buy, 10_000, 30, e), Ok(()));
         let e = Exposure { position: -90, open_buy: 0, open_sell: 5 };
         assert_eq!(send(&mut r, 0, Side::Sell, 10_000, 6, e), Err(Reject::Position));
+    }
+
+    #[test]
+    fn reducing_orders_count_against_each_other() {
+        let mut r = risk();
+        let e = Exposure { position: 90, open_buy: 0, open_sell: 60 };
+        r.kill(KillReason::Manual);
+        assert_eq!(send(&mut r, 0, Side::Sell, 10_000, 30, e), Ok(()));
+        assert_eq!(send(&mut r, 0, Side::Sell, 10_000, 31, e), Err(Reject::Killed));
     }
 
     #[test]
@@ -224,7 +250,7 @@ mod tests {
         assert_eq!(send(&mut r, 0, Side::Buy, 10_000, 1, pos(10)), Err(Reject::Killed));
         assert_eq!(send(&mut r, 0, Side::Sell, 10_000, 11, pos(10)), Err(Reject::Killed));
         assert_eq!(send(&mut r, 0, Side::Sell, 10_000, 10, pos(10)), Ok(()));
-        r.rearm(Money::from_f64(900.0));
+        r.rearm();
         assert_eq!(send(&mut r, 0, Side::Buy, 10_000, 1, pos(0)), Ok(()));
     }
 }

@@ -10,7 +10,9 @@
 //!   displayed size falls below what we thought was ahead.
 //! * Levels behind the touch are not visible in top-of-book data, so an order resting there
 //!   has unknown priority until its price becomes the best one, and then starts last.
-//! * An aggressive order takes only the size displayed at the touch, once per quote update.
+//! * Only the size displayed at the touch can be traded against, and only once. The market
+//!   data never saw our trades and goes on showing the size we took, so an unchanged level
+//!   has nothing left for us.
 
 use crate::ledger::Fill;
 use crate::types::{Event, Lots, Ms, Quote, Side, Ticks, Trade};
@@ -74,15 +76,38 @@ struct Resting {
     ahead: Option<Lots>,
 }
 
+/// Displayed size that our own orders have used up, by price level.
+#[derive(Debug, Default)]
+struct Used(Vec<(Ticks, Lots)>);
+
+impl Used {
+    /// Take up to `want` of the size shown at `px`, less what was taken there before.
+    fn take(&mut self, px: Ticks, shown: Lots, want: Lots) -> Lots {
+        let i = self.0.iter().position(|level| level.0 == px).unwrap_or_else(|| {
+            self.0.push((px, 0));
+            self.0.len() - 1
+        });
+        let qty = want.min(shown - self.0[i].1).max(0);
+        self.0[i].1 += qty;
+        qty
+    }
+
+    /// Forget the levels that the touch has moved past: their size is really gone.
+    fn forget_before(&mut self, touch: Ticks, side: Side) {
+        self.0.retain(|level| (level.0 - touch) * side.sign() >= 0);
+    }
+}
+
 #[derive(Debug)]
 pub struct SimExchange {
     latency_ms: Ms,
     quote: Option<Quote>,
     in_flight: VecDeque<(Ms, Message)>,
+    /// At most one per side reaches the book, because the order manager waits for a quote to
+    /// be cancelled before it sends the next.
     resting: Vec<Resting>,
-    /// Size already taken from each side of the current quote by our own orders.
-    taken_bid: Lots,
-    taken_ask: Lots,
+    /// What our buys took from the offers and our sells from the bids.
+    used: [Used; 2],
 }
 
 impl SimExchange {
@@ -92,8 +117,7 @@ impl SimExchange {
             quote: None,
             in_flight: VecDeque::with_capacity(16),
             resting: Vec::with_capacity(8),
-            taken_bid: 0,
-            taken_ask: 0,
+            used: Default::default(),
         }
     }
 
@@ -105,12 +129,28 @@ impl SimExchange {
         self.in_flight.push_back((now + self.latency_ms, Message::Cancel(id)));
     }
 
+    /// Market data was interrupted. What happened to the queues meanwhile is unknown, so
+    /// resting orders lose the priority they had built up.
+    pub fn on_gap(&mut self) {
+        for r in &mut self.resting {
+            r.ahead = None;
+        }
+    }
+
+    /// Everything that arrived before `ts` takes effect, then whatever still rests expires.
+    pub fn expire_resting(&mut self, ts: Ms, out: &mut Vec<Report>) {
+        self.deliver_before(ts, out);
+        for r in self.resting.drain(..) {
+            out.push(Report::Done { id: r.id, reason: DoneReason::Cancelled });
+        }
+    }
+
     /// Apply a market event, first delivering any message that arrived strictly before it.
     pub fn on_event(&mut self, ts: Ms, event: &Event, out: &mut Vec<Report>) {
         self.deliver_before(ts, out);
         match event {
-            Event::Quote(q) if q.is_valid() => self.on_quote(ts, q, out),
-            Event::Quote(_) => {}
+            _ if !event.is_valid() => {}
+            Event::Quote(q) => self.on_quote(ts, q, out),
             Event::Trade(t) => self.on_trade(ts, t, out),
         }
     }
@@ -154,13 +194,8 @@ impl SimExchange {
                 self.resting.push(Resting { id: o.id, side: o.side, px: o.px, left: o.qty, ahead });
             }
             OrderKind::Ioc => {
-                let (shown, taken) = match o.side {
-                    Side::Buy => (q.ask_qty, &mut self.taken_ask),
-                    Side::Sell => (q.bid_qty, &mut self.taken_bid),
-                };
-                let qty = if marketable { o.qty.min(shown - *taken) } else { 0 };
+                let qty = if marketable { take(&mut self.used, &q, o.side, o.qty) } else { 0 };
                 if qty > 0 {
-                    *taken += qty;
                     let fill = Fill { ts: at, side: o.side, px: touch, qty, maker: false };
                     out.push(Report::Filled { id: o.id, fill });
                 }
@@ -171,40 +206,42 @@ impl SimExchange {
     }
 
     fn on_trade(&mut self, ts: Ms, t: &Trade, out: &mut Vec<Report>) {
+        let mut volume = t.qty;
         for r in &mut self.resting {
             if r.side == t.aggressor {
                 continue;
             }
             // Positive when the trade printed through our price.
             let through = (r.px - t.px) * r.side.sign();
-            let qty = match through {
-                d if d > 0 => t.qty,
+            let reached = match through {
+                d if d > 0 => volume,
                 0 => match &mut r.ahead {
                     Some(ahead) => {
-                        let reached = t.qty - *ahead;
-                        *ahead = (*ahead - t.qty).max(0);
+                        let reached = volume - *ahead;
+                        *ahead = (*ahead - volume).max(0);
                         reached
                     }
                     None => 0,
                 },
                 _ => 0,
             };
-            fill_resting(r, ts, qty, out);
+            volume -= fill_resting(r, ts, reached, out);
         }
         self.sweep_filled(out);
     }
 
     fn on_quote(&mut self, ts: Ms, q: &Quote, out: &mut Vec<Report>) {
         self.quote = Some(*q);
-        (self.taken_bid, self.taken_ask) = (0, 0);
+        for side in [Side::Buy, Side::Sell] {
+            self.used[side as usize].forget_before(q.touch(side), side);
+        }
         for r in &mut self.resting {
-            let opposite = q.touch(r.side);
-            if (r.px - opposite) * r.side.sign() >= 0 {
+            if (r.px - q.touch(r.side)) * r.side.sign() >= 0 {
                 // The other side is now displayed at or through our price: it would have
                 // matched against us first.
-                let shown = same_side(q, r.side.opposite()).1;
                 r.ahead = Some(0);
-                fill_resting(r, ts, shown, out);
+                let reached = take(&mut self.used, q, r.side, r.left);
+                fill_resting(r, ts, reached, out);
                 continue;
             }
             let (best, shown) = same_side(q, r.side);
@@ -234,13 +271,21 @@ fn same_side(q: &Quote, side: Side) -> (Ticks, Lots) {
     }
 }
 
-fn fill_resting(r: &mut Resting, ts: Ms, available: Lots, out: &mut Vec<Report>) {
-    let qty = available.min(r.left);
+/// Trade against the touch on behalf of an order on `side`.
+fn take(used: &mut [Used; 2], q: &Quote, side: Side, want: Lots) -> Lots {
+    let (px, shown) = same_side(q, side.opposite());
+    used[side as usize].take(px, shown, want)
+}
+
+/// Fill up to `available` and return how much was filled.
+fn fill_resting(r: &mut Resting, ts: Ms, available: Lots, out: &mut Vec<Report>) -> Lots {
+    let qty = available.min(r.left).max(0);
     if qty > 0 {
         r.left -= qty;
         let fill = Fill { ts, side: r.side, px: r.px, qty, maker: true };
         out.push(Report::Filled { id: r.id, fill });
     }
+    qty
 }
 
 #[cfg(test)]
@@ -309,6 +354,17 @@ mod tests {
     }
 
     #[test]
+    fn a_data_gap_sends_resting_orders_to_the_back() {
+        let mut r = Rig::new(5);
+        r.0.submit(0, order(1, Side::Buy, 100, 1, OrderKind::PostOnly));
+        assert_eq!(filled(&r.ev(10, sold(100, 10))), 0); // now first in the queue
+        r.0.on_gap();
+        r.ev(20, quote(100, 8, 101, 10));
+        assert_eq!(filled(&r.ev(21, sold(100, 8))), 0);
+        assert_eq!(filled(&r.ev(22, sold(100, 1))), 1);
+    }
+
+    #[test]
     fn trading_through_our_price_fills_us() {
         let mut r = Rig::new(5);
         r.0.submit(0, order(1, Side::Buy, 100, 4, OrderKind::PostOnly));
@@ -336,14 +392,42 @@ mod tests {
     }
 
     #[test]
-    fn displayed_size_is_consumed_once_per_quote() {
+    fn displayed_size_is_used_only_once() {
         let mut r = Rig::new(1);
         for id in 1..=3 {
             r.0.submit(0, order(id, Side::Buy, 101, 6, OrderKind::Ioc));
         }
         assert_eq!(filled(&r.ev(10, quote(100, 10, 101, 10))), 10);
-        r.0.submit(10, order(4, Side::Buy, 101, 6, OrderKind::Ioc));
-        assert_eq!(filled(&r.ev(20, quote(100, 10, 101, 10))), 6);
+        let mut again = |id, ts, now| {
+            r.0.submit(ts, order(id, Side::Buy, 105, 6, OrderKind::Ioc));
+            filled(&r.ev(ts + 5, now))
+        };
+        assert_eq!(again(4, 10, quote(100, 7, 101, 14)), 0, "the same ten lots are still shown");
+        assert_eq!(again(5, 20, quote(100, 7, 102, 3)), 4, "four were added");
+        assert_eq!(again(6, 30, quote(100, 7, 101, 9)), 3);
+        assert_eq!(again(7, 40, quote(100, 7, 101, 9)), 6, "the level went away and came back");
+    }
+
+    #[test]
+    fn an_offer_through_our_bid_is_matched_only_once() {
+        let mut r = Rig::new(5);
+        r.0.submit(0, order(1, Side::Buy, 100, 10, OrderKind::PostOnly));
+        r.ev(10, quote(100, 10, 101, 10));
+        assert_eq!(filled(&r.ev(20, quote(98, 5, 99, 2))), 2);
+        assert_eq!(filled(&r.ev(21, quote(98, 6, 99, 2))), 0, "only the bid changed");
+        assert_eq!(filled(&r.ev(22, quote(97, 6, 98, 1))), 1);
+        assert_eq!(filled(&r.ev(23, quote(97, 6, 99, 2))), 0, "the old offer is visible again");
+        assert_eq!(filled(&r.ev(24, quote(97, 6, 99, 5))), 3);
+    }
+
+    #[test]
+    fn one_trade_is_shared_by_our_orders() {
+        let mut r = Rig::new(5);
+        for id in 1..=2 {
+            r.0.submit(0, order(id, Side::Buy, 100, 4, OrderKind::PostOnly));
+        }
+        r.ev(10, quote(100, 10, 101, 10));
+        assert_eq!(filled(&r.ev(11, sold(99, 5))), 5);
     }
 
     #[test]

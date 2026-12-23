@@ -70,7 +70,12 @@ impl OrderManager {
             if let Some(l) = level
                 && !self.working.iter().any(quoting)
             {
-                out.push(self.order(side, l.px, l.qty, OrderKind::PostOnly));
+                // A quote being cancelled can still fill, so it counts towards the target:
+                // its replacement waits for the confirmation instead of doubling the size.
+                let leaving = self.open(side);
+                if l.qty > leaving {
+                    out.push(self.order(side, l.px, l.qty - leaving, OrderKind::PostOnly));
+                }
             }
         }
         if let Some(k) = t.take
@@ -100,11 +105,14 @@ impl OrderManager {
         }
     }
 
+    fn open(&self, side: Side) -> Lots {
+        self.working.iter().filter(|w| w.order.side == side).map(|w| w.left).sum()
+    }
+
     /// Position plus everything that could still fill, including orders being cancelled.
     pub fn exposure(&self, position: Lots) -> Exposure {
-        let open =
-            |side| self.working.iter().filter(|w| w.order.side == side).map(|w| w.left).sum();
-        Exposure { position, open_buy: open(Side::Buy), open_sell: open(Side::Sell) }
+        let (open_buy, open_sell) = (self.open(Side::Buy), self.open(Side::Sell));
+        Exposure { position, open_buy, open_sell }
     }
 
     pub fn open_orders(&self) -> usize {
@@ -142,14 +150,16 @@ mod tests {
     }
 
     #[test]
-    fn a_moved_quote_is_replaced_and_both_count_as_exposure() {
+    fn a_moved_quote_is_replaced_only_once_the_old_one_is_gone() {
         let mut m = OrderManager::default();
         step(&mut m, &quotes(99, 101));
         let (cancels, news) = step(&mut m, &quotes(98, 101));
-        assert_eq!((cancels.len(), news.len(), news[0].px), (1, 1, 98));
-        assert_eq!(m.exposure(0).open_buy, 4, "the old bid can still fill");
+        assert_eq!((cancels.len(), news.len()), (1, 0));
+        assert_eq!(m.exposure(0).open_buy, 2, "the old bid can still fill");
+        assert_eq!(step(&mut m, &quotes(98, 101)), (vec![], vec![]));
         m.on_report(&Report::Done { id: cancels[0], reason: DoneReason::Cancelled });
-        assert_eq!(m.exposure(0).open_buy, 2);
+        let (_, news) = step(&mut m, &quotes(98, 101));
+        assert_eq!((news.len(), news[0].px, news[0].qty), (1, 98, 2));
     }
 
     #[test]

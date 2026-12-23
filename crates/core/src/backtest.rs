@@ -4,7 +4,7 @@ use crate::engine::{Counters, Engine, EngineConfig, Executed};
 use crate::features::{FeatureEngine, N_FEATURES};
 use crate::monitor::Score;
 use crate::tca::ParentCost;
-use crate::types::{Event, Lots, Ms, Quote, Side, Trade};
+use crate::types::{Event, Lots, MAX_TS, Ms, Quote, Side, Trade};
 
 /// Stop trading and close out this long before the data ends, so that every result
 /// includes the cost of getting flat.
@@ -28,6 +28,16 @@ pub struct Trades<'a> {
     pub side: &'a [i8],
 }
 
+fn check_times(ts: &[Ms], what: &str) -> Result<(), String> {
+    if !ts.is_sorted() {
+        return Err(format!("{what} are not in time order"));
+    }
+    match (ts.first(), ts.last()) {
+        (Some(a), Some(b)) if *a < 0 || *b > MAX_TS => Err(format!("{what} are out of range")),
+        _ => Ok(()),
+    }
+}
+
 impl Quotes<'_> {
     fn check(&self) -> Result<(), String> {
         let n = self.ts.len();
@@ -35,7 +45,7 @@ impl Quotes<'_> {
         if lens.iter().any(|l| *l != n) {
             return Err("quote columns differ in length".into());
         }
-        self.ts.is_sorted().then_some(()).ok_or_else(|| "quotes are not in time order".into())
+        check_times(self.ts, "quotes")
     }
 
     fn get(&self, i: usize) -> Quote {
@@ -54,7 +64,7 @@ impl Trades<'_> {
         if [self.px.len(), self.qty.len(), self.side.len()].iter().any(|l| *l != n) {
             return Err("trade columns differ in length".into());
         }
-        self.ts.is_sorted().then_some(()).ok_or_else(|| "trades are not in time order".into())
+        check_times(self.ts, "trades")
     }
 
     fn get(&self, i: usize) -> Trade {
@@ -152,23 +162,23 @@ pub fn run(cfg: &EngineConfig, q: &Quotes, t: &Trades, sample_ms: Ms) -> Result<
     let mut equity = Vec::new();
     let end = q.ts.last().copied().unwrap_or(0);
     let mut next = Ms::MIN;
-    let mut mid = 0.0;
     replay(q, t, |ts, event| {
         if ts >= end - CLOSE_OUT_MS {
             engine.set_paused(true);
         }
         executed.extend_from_slice(engine.on_event(ts, event));
-        if let Event::Quote(quote) = event {
-            mid = quote.mid();
-        }
-        if ts >= next && mid > 0.0 {
+        if ts >= next
+            && let Some(mid) = engine.mid()
+        {
             next = (ts.div_euclid(sample_ms) + 1) * sample_ms;
             let position = engine.ledger().position();
             equity.push(EquityPoint { ts, equity: engine.equity().to_f64(), position, mid });
         }
     })?;
-    let position = engine.ledger().position();
-    equity.push(EquityPoint { ts: end, equity: engine.equity().to_f64(), position, mid });
+    if let Some(mid) = engine.mid() {
+        let position = engine.ledger().position();
+        equity.push(EquityPoint { ts: end, equity: engine.equity().to_f64(), position, mid });
+    }
     let parents = engine.take_parents().collect();
     Ok(Outcome { executed, parents, equity, counters: *engine.counters(), score: engine.score() })
 }

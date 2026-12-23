@@ -54,6 +54,7 @@ pub struct Snapshot {
 struct State {
     start: Ms,
     now: Ms,
+    last_event: Ms,
     quote: Quote,
     ofi: [f64; TAU_S.len()],
     flow: [f64; TAU_S.len()],
@@ -76,17 +77,17 @@ impl FeatureEngine {
     }
 
     pub fn on_event(&mut self, ts: Ms, event: &Event) {
+        if !event.is_valid() {
+            return;
+        }
         match event {
             Event::Quote(q) => self.on_quote(ts, q),
             Event::Trade(t) => self.on_trade(ts, t),
         }
     }
 
-    pub fn on_quote(&mut self, ts: Ms, q: &Quote) {
-        if !q.is_valid() {
-            return;
-        }
-        self.advance(ts);
+    fn on_quote(&mut self, ts: Ms, q: &Quote) {
+        self.receive(ts);
         let Some(s) = &mut self.state else {
             self.state = Some(State::cold(ts, *q));
             return;
@@ -98,8 +99,8 @@ impl FeatureEngine {
         s.quote = *q;
     }
 
-    pub fn on_trade(&mut self, ts: Ms, t: &Trade) {
-        self.advance(ts);
+    fn on_trade(&mut self, ts: Ms, t: &Trade) {
+        self.receive(ts);
         if let Some(s) = &mut self.state {
             let signed = (t.aggressor.sign() * t.qty) as f64;
             for v in &mut s.flow {
@@ -109,12 +110,23 @@ impl FeatureEngine {
         }
     }
 
+    /// Something arrived. Silence is measured between arrivals, so that sampling the
+    /// features in between cannot hide a hole in the data.
+    fn receive(&mut self, ts: Ms) {
+        if self.state.as_ref().is_some_and(|s| ts - s.last_event > MAX_GAP_MS) {
+            self.state = None;
+        }
+        self.advance(ts);
+        if let Some(s) = &mut self.state {
+            s.last_event = s.last_event.max(ts);
+        }
+    }
+
     /// Let time pass with no new information.
     pub fn advance(&mut self, ts: Ms) {
-        let Some(s) = &mut self.state else { return };
-        if ts - s.now > MAX_GAP_MS {
-            self.state = None;
-        } else if ts > s.now {
+        if let Some(s) = &mut self.state
+            && ts > s.now
+        {
             s.decay_to(ts);
         }
     }
@@ -125,7 +137,9 @@ impl FeatureEngine {
     }
 
     pub fn is_warm(&self) -> bool {
-        self.state.as_ref().is_some_and(|s| s.now - s.start >= WARMUP_MS)
+        self.state
+            .as_ref()
+            .is_some_and(|s| s.now - s.start >= WARMUP_MS && s.now - s.last_event <= MAX_GAP_MS)
     }
 
     /// Current features, or `None` until the scale estimates are warm.
@@ -156,6 +170,7 @@ impl State {
         Self {
             start: ts,
             now: ts,
+            last_event: ts,
             quote: q,
             ofi: [0.0; TAU_S.len()],
             flow: [0.0; TAU_S.len()],

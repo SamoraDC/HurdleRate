@@ -1,6 +1,7 @@
 //! Trading rules. A strategy maps the current state to the orders it wants working; it
 //! never talks to the exchange, tracks orders or checks limits.
 
+use crate::engine::MAX_LOTS;
 use crate::orders::{Level, Take, Targets};
 use crate::types::{Lots, Ms, Quote, Side, Ticks};
 use serde::{Deserialize, Serialize};
@@ -81,6 +82,30 @@ pub struct Executor {
 }
 
 impl Strategy {
+    /// Prices are computed from these numbers, so they must be finite and sane. Thresholds
+    /// that are only compared with the forecast may take any value except NaN.
+    pub fn check(&self) -> Result<(), String> {
+        let size = |x: Lots| (1..=MAX_LOTS).contains(&x);
+        let bps = |x: f64| x.abs() <= 1e4;
+        let ok = match self {
+            Strategy::Observe => true,
+            Strategy::Taker(p) => {
+                size(p.size) && bps(p.slip_bps) && !p.enter_bps.is_nan() && !p.exit_bps.is_nan()
+            }
+            Strategy::Maker(p) => {
+                size(p.size)
+                    && size(p.max_position)
+                    && [p.half_spread_bps, p.alpha_gain, p.skew_bps].into_iter().all(bps)
+            }
+            Strategy::Executor(p) => {
+                let thresholds = [p.cross_bps, p.pull_bps];
+                size(p.size)
+                    && (1..=86_400_000).contains(&p.window_ms)
+                    && !thresholds.into_iter().flatten().any(f64::is_nan)
+            }
+        };
+        if ok { Ok(()) } else { Err(format!("strategy parameters are out of range: {self:?}")) }
+    }
     pub fn decide(&self, c: &Context) -> Targets {
         match self {
             Strategy::Observe => Targets::default(),
@@ -104,10 +129,13 @@ impl Taker {
         } else {
             0
         };
-        let gap = if wanted == held { 0 } else { wanted * self.size - c.position };
-        if gap == 0 {
-            return Targets::default();
-        }
+        // A reversal is an exit followed by an entry. In a single order, a limit that stops
+        // the entry would also stop the exit.
+        let gap = match held {
+            _ if wanted == held => return Targets::default(),
+            0 => wanted * self.size,
+            _ => -c.position,
+        };
         let side = if gap > 0 { Side::Buy } else { Side::Sell };
         let take =
             Take { side, qty: gap.abs(), limit: through_touch(&c.quote, side, self.slip_bps) };
@@ -136,8 +164,6 @@ impl Maker {
     }
 }
 
-/// Part of each window reserved for finishing aggressively, as a divisor.
-const FINISH_FRACTION: Ms = 10;
 /// How far through the touch the executor may trade, basis points.
 const EXECUTOR_SLIP_BPS: f64 = 5.0;
 
@@ -149,14 +175,24 @@ impl Executor {
         (k * self.window_ms, side)
     }
 
+    /// Size still to be traded by a parent order on `side`.
+    pub fn left(&self, side: Side, position: Lots) -> Lots {
+        let goal = if side == Side::Buy { self.size } else { 0 };
+        (goal - position) * side.sign()
+    }
+
+    /// End of each window that is reserved for finishing aggressively.
+    pub fn finishing_ms(&self) -> Ms {
+        self.window_ms / 10
+    }
+
     fn decide(&self, c: &Context) -> Targets {
         let (start, side) = self.parent(c.ts);
-        let goal = if side == Side::Buy { self.size } else { 0 };
-        let left = (goal - c.position) * side.sign();
+        let left = self.left(side, c.position);
         if left <= 0 {
             return Targets::default();
         }
-        let closing = c.ts - start >= self.window_ms - self.window_ms / FINISH_FRACTION;
+        let closing = c.ts - start >= self.window_ms - self.finishing_ms();
         let adverse = c.forecast_bps * side.sign() as f64;
         let moving_away = self.cross_bps.is_some_and(|b| adverse >= b);
         if closing || moving_away {
@@ -199,7 +235,7 @@ mod tests {
         assert_eq!(take(5.0, 0), Some((Side::Buy, 10)));
         assert_eq!(take(0.1, 10), None, "keeps the position while the signal agrees");
         assert_eq!(take(-0.1, 10), Some((Side::Sell, 10)));
-        assert_eq!(take(-5.0, 10), Some((Side::Sell, 20)));
+        assert_eq!(take(-5.0, 10), Some((Side::Sell, 10)), "leaves before it reverses");
         assert_eq!(take(-5.0, -10), None);
         assert_eq!(take(1.0, -10), Some((Side::Buy, 10)));
         assert_eq!(s.decide(&ctx(9.0, 0)).take.unwrap().limit, 100_011);

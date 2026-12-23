@@ -34,6 +34,18 @@ pub struct Shabbat {
 }
 
 impl Shabbat {
+    /// Near the poles the sun does not set every day and the pause would silently never
+    /// start, so such locations are refused.
+    pub fn check(&self) -> Result<(), String> {
+        // Without a wind-down there would be no time to close positions before the pause.
+        let minutes = 0..=720;
+        let ok = self.latitude.abs() <= 65.0
+            && self.longitude.abs() <= 180.0
+            && minutes.contains(&self.start_before_min)
+            && minutes.contains(&self.end_after_min)
+            && (1..=720).contains(&self.wind_down_min);
+        if ok { Ok(()) } else { Err("the Shabbat location or offsets are out of range".into()) }
+    }
     /// Session at `ts` and the time until which it is guaranteed to stay the same.
     pub fn session(&self, ts: Ms) -> (Session, Ms) {
         let today = ts.div_euclid(DAY_MS);
