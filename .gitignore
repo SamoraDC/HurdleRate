@@ -1,32 +1,16 @@
 # Rust
-market-data/target/
+/target/
 **/*.rs.bk
-# Cargo.lock is versioned for binary projects to ensure reproducible builds
-!market-data/Cargo.lock
-
-# OCaml
-core/_build/
-core/*.install
-*.byte
-*.native
-.merlin
 
 # Python
 __pycache__/
 *.py[cod]
-*$py.class
 *.so
-.Python
-strategy/.venv/
-strategy/venv/
-strategy/*.egg-info/
-strategy/.pytest_cache/
-strategy/.mypy_cache/
-strategy/.ruff_cache/
+.venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
 .coverage
-htmlcov/
-.tox/
-.nox/
 
 # IDE
 .idea/
@@ -41,10 +25,8 @@ htmlcov/
 .env.local
 .env.*.local
 
-# Data
-data/*.db
-data/*.sqlite
-data/history/
+# Tick store and live state (tens of GB, reproducible with `orpflow ingest`)
+/data/
 
 # Logs
 *.log
@@ -53,16 +35,10 @@ logs/
 # Docker
 docker-compose.override.yml
 
-# Reports (generated)
-reports/assets/*.png
-
 # Temporary
 tmp/
 temp/
 *.tmp
-
-# Fly.io
-.fly/
 
 # OS
 .DS_Store
