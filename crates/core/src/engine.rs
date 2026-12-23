@@ -87,6 +87,7 @@ pub struct Checkpoint {
     /// Highest equity seen, from which drawdown is measured.
     pub peak: Option<Money>,
     pub killed: Option<KillReason>,
+    pub last_order: OrderId,
 }
 
 /// A fill together with what it did to the account.
@@ -389,8 +390,12 @@ impl Engine {
     }
 
     pub fn checkpoint(&self) -> Checkpoint {
-        let (peak, killed) = (self.risk.peak(), self.risk.killed());
-        Checkpoint { ledger: self.ledger.clone(), peak, killed }
+        Checkpoint {
+            ledger: self.ledger.clone(),
+            peak: self.risk.peak(),
+            killed: self.risk.killed(),
+            last_order: self.orders.last_id(),
+        }
     }
 
     /// Continue from a checkpoint. Refused if it belongs to another contract.
@@ -399,6 +404,7 @@ impl Engine {
             return Err("the checkpoint is for a different contract specification".into());
         }
         self.risk.restore(c.peak, c.killed);
+        self.orders.resume_after(c.last_order);
         self.ledger = c.ledger;
         Ok(())
     }

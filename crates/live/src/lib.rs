@@ -11,19 +11,22 @@ mod reorder;
 mod store;
 mod wire;
 
+use std::fs::{File, TryLockError};
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, SyncSender};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
-use tokio::sync::oneshot;
+use tokio::sync::{Semaphore, oneshot};
 use tokio::task::{AbortHandle, JoinHandle as Task};
-use tracing::info;
+use tracing::{info, warn};
 
 /// Messages the engine thread may lag behind: minutes of normal traffic.
 const CHANNEL_CAPACITY: usize = 65_536;
+/// Database queries that API clients can have running at once.
+const MAX_QUERIES: usize = 2;
 
 #[derive(Clone, Debug)]
 pub struct Options {
@@ -45,6 +48,22 @@ pub struct Service {
     engine_gone: oneshot::Receiver<()>,
     server: Task<()>,
     stop_server: oneshot::Sender<()>,
+    _lock: File,
+}
+
+/// Two processes on one database would count every order twice.
+fn lock(dir: &Path) -> Result<File, String> {
+    let path = dir.join("orpflow.lock");
+    let fail = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+    let file = File::create(&path).map_err(|e| fail(&e))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(TryLockError::WouldBlock) => Err(fail(&"another process is using this directory")),
+        Err(TryLockError::Error(e)) => {
+            warn!(error = %e, "this file system has no locks; make sure only one process uses it");
+            Ok(file)
+        }
+    }
 }
 
 pub async fn start(options: Options) -> Result<Service, String> {
@@ -56,9 +75,12 @@ pub async fn start(options: Options) -> Result<Service, String> {
 
     std::fs::create_dir_all(&options.data_dir)
         .map_err(|e| format!("{}: {e}", options.data_dir.display()))?;
+    let lock = lock(&options.data_dir)?;
     let db_path = options.data_dir.join("orpflow.db");
-    let db = store::open(&db_path)?;
-    let saved = store::load(&db).map_err(|e| format!("{}: {e}", db_path.display()))?;
+    let mut db = store::open(&db_path)?;
+    let books: Vec<(String, String)> =
+        setup.books().into_iter().map(|(i, j, name)| (name, setup.experiment(i, j))).collect();
+    let saved = store::load(&mut db, &books).map_err(|e| format!("{}: {e}", db_path.display()))?;
 
     let listener = TcpListener::bind(options.listen)
         .await
@@ -70,6 +92,8 @@ pub async fn start(options: Options) -> Result<Service, String> {
     let grids: Arc<[wire::Grid]> = setup.grids.clone().into();
     let feeds_config = setup.config.feeds.clone();
     let stale_after = Duration::from_millis(feeds_config.stale_after_ms);
+    let symbol_stale_after = Duration::from_millis(feeds_config.symbol_stale_after_ms);
+    let names = setup.config.symbols.clone();
     let fees = setup.config.fees;
     let shabbat = setup.config.shabbat;
     let symbols: Vec<String> = setup.config.symbols.iter().map(|s| s.to_lowercase()).collect();
@@ -105,7 +129,7 @@ pub async fn start(options: Options) -> Result<Service, String> {
         let url = format!("{base}?streams={}", streams.join("/"));
         let host = base.split("://").nth(1).unwrap_or(base).split(['/', ':']).next();
         let direct = net::bypasses_proxy(host.unwrap_or_default(), &options.no_proxy);
-        let stats = Arc::new(metrics::FeedStats::new(name, started));
+        let stats = Arc::new(metrics::FeedStats::new(name, started, &names));
         feed_stats.push(stats.clone());
         let feed = feed::Feed {
             url,
@@ -129,7 +153,9 @@ pub async fn start(options: Options) -> Result<Service, String> {
         fees,
         shabbat,
         stale_after,
+        symbol_stale_after,
         started,
+        queries: Semaphore::new(MAX_QUERIES),
     });
     let (stop_server, stopped) = oneshot::channel::<()>();
     let server = tokio::spawn(async move {
@@ -141,7 +167,8 @@ pub async fn start(options: Options) -> Result<Service, String> {
         }
     });
     info!(%addr, "listening");
-    Ok(Service { addr, tx, feeds, engine, writer, engine_gone, server, stop_server })
+    let _lock = lock;
+    Ok(Service { addr, tx, feeds, engine, writer, engine_gone, server, stop_server, _lock })
 }
 
 impl Service {

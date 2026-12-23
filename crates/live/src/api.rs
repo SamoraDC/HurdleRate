@@ -15,13 +15,14 @@ use orpflow_core::engine::REJECT_NAMES;
 use orpflow_core::ledger::Fees;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::mpsc::SyncSender;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tokio::sync::{oneshot, watch};
+use tokio::sync::{Semaphore, oneshot, watch};
 
 /// The engine publishes four times a second; this much silence means it is stuck.
 const ENGINE_STALE: Duration = Duration::from_secs(5);
@@ -37,13 +38,17 @@ pub struct App {
     pub fees: Fees,
     pub shabbat: Option<Shabbat>,
     pub stale_after: Duration,
+    pub symbol_stale_after: Duration,
     pub started: Instant,
+    /// Permits for database queries. They read months of rows, so a crowd has to queue.
+    pub queries: Semaphore,
 }
 
 type Shared = State<Arc<App>>;
 
 pub fn router(app: Arc<App>) -> Router {
     Router::new()
+        .route("/live", get(live))
         .route("/health", get(health))
         .route("/status", get(status))
         .route("/metrics", get(summary))
@@ -62,18 +67,31 @@ fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
 }
 
+/// Is the process working? For whoever restarts it. A restart does not bring back an exchange
+/// that is down, it only costs the features their memory; that is what `/health` is for.
+async fn live(State(app): Shared) -> Response {
+    let alive = app.snapshot.borrow().at.elapsed() < ENGINE_STALE;
+    let code = if alive { StatusCode::OK } else { StatusCode::SERVICE_UNAVAILABLE };
+    (code, Json(json!({"alive": alive}))).into_response()
+}
+
+/// Is it measuring? Every feed delivers every symbol and what is measured is being stored.
 async fn health(State(app): Shared) -> Response {
-    let mut healthy = app.snapshot.borrow().at.elapsed() < ENGINE_STALE;
+    let stored = !app.engine.db_failing.load(Relaxed);
+    let mut healthy = stored && app.snapshot.borrow().at.elapsed() < ENGINE_STALE;
+    let fresh =
+        |age: Option<u64>, limit: Duration| age.is_some_and(|a| u128::from(a) < limit.as_millis());
     let feeds: Vec<Value> = app
         .feeds
         .iter()
         .map(|f| {
             let connected = f.connected.load(Relaxed);
             let age = f.last_message_age_ms();
-            healthy &=
-                connected && age.is_some_and(|a| u128::from(a) < app.stale_after.as_millis());
+            healthy &= connected && fresh(age, app.stale_after);
+            healthy &= f.symbol_ages_ms().all(|(_, age)| fresh(age, app.symbol_stale_after));
             json!({
                 "name": f.name, "connected": connected, "last_message_age_ms": age,
+                "symbol_age_ms": f.symbol_ages_ms().collect::<BTreeMap<_, _>>(),
                 "reconnects": f.reconnects.load(Relaxed),
             })
         })
@@ -83,7 +101,7 @@ async fn health(State(app): Shared) -> Response {
     let body = json!({
         "status": if healthy { "healthy" } else { "degraded" },
         "uptime_s": app.started.elapsed().as_secs(),
-        "details": {"shabbat_pause": paused, "feeds": feeds},
+        "details": {"shabbat_pause": paused, "feeds": feeds, "database_ok": stored},
     });
     (code, Json(body)).into_response()
 }
@@ -107,6 +125,7 @@ fn book_metrics(b: &BookView) -> Option<Value> {
     let seen = |v: f64| (e.n > 0).then_some(v);
     Some(json!({
         "book": &*b.book, "symbol": b.symbol, "strategy": b.strategy,
+        "killed": s.killed, "paused": s.paused,
         "equity": s.equity, "fees_paid": s.fees, "turnover": s.turnover, "fills": s.fills,
         "forecast": s.forecast_score,
         "execution": {
@@ -177,6 +196,8 @@ async fn read_db(
     app: Arc<App>,
     query: impl FnOnce(&std::path::Path) -> rusqlite::Result<Value> + Send + 'static,
 ) -> Response {
+    let shared = app.clone();
+    let _permit = shared.queries.acquire().await;
     match tokio::task::spawn_blocking(move || query(&app.db)).await {
         Ok(Ok(v)) => Json(v).into_response(),
         Ok(Err(e)) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
@@ -196,7 +217,8 @@ impl Page {
 }
 
 async fn daily(State(app): Shared) -> Response {
-    read_db(app, store::daily).await
+    let fees = app.fees;
+    read_db(app, move |db| store::daily(db, &fees)).await
 }
 
 async fn trades(State(app): Shared, Query(page): Query<Page>) -> Response {
@@ -204,7 +226,8 @@ async fn trades(State(app): Shared, Query(page): Query<Page>) -> Response {
 }
 
 async fn parents(State(app): Shared, Query(page): Query<Page>) -> Response {
-    read_db(app, move |db| store::parents(db, page.limit())).await
+    let fees = app.fees;
+    read_db(app, move |db| store::parents(db, page.limit(), &fees)).await
 }
 
 /// Equality that does not stop at the first difference.

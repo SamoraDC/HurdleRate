@@ -49,6 +49,7 @@ fn passive() -> impl proptest::strategy::Strategy<Value = Strategy> {
 fn hostile(seed: u64) -> Vec<(i64, Event)> {
     let mut m = Market::default();
     for s in 0..601 {
+        m.trade(START + s * 1000, 100_000, 1, 1);
         m.quote(START + s * 1000, 100_000, 50, 100_001 + s % 2, 50);
     }
     extend(&mut m, &mut Rng(seed), START + 601_000, 90_000);
@@ -117,6 +118,7 @@ fn repricing_a_reducing_quote_cannot_flip_the_position() {
     let mut trace = Trace::default();
     // Warm up; window 20 starts at 600 s and is a buy, completed by a print through it.
     for s in 0..=602 {
+        trace.step(&mut engine, s * 1000, &alive(100_000));
         trace.step(&mut engine, s * 1000, &q(100_000, 50, 100_010, 50));
     }
     let sold = Event::Trade(Trade { px: 99_999, qty: 10, aggressor: Side::Sell });
@@ -170,7 +172,7 @@ fn restored_short() -> Engine {
     let mut saved = Ledger::new(inst, cfg.fees, Money::from_f64(cfg.initial_equity));
     saved.apply(&Fill { ts: 0, side: Side::Sell, px: 100_000, qty: 1000, maker: true });
     let mut engine = Engine::new(&cfg).unwrap();
-    engine.restore(Checkpoint { ledger: saved, peak: None, killed: None }).unwrap();
+    engine.restore(Checkpoint { ledger: saved, peak: None, killed: None, last_order: 0 }).unwrap();
     engine
 }
 
@@ -215,6 +217,7 @@ fn a_reversal_larger_than_the_order_limit_still_leaves_the_position() {
     cfg.risk.max_order = 30;
     let mut engine = Engine::new(&cfg).unwrap();
     for s in 0..=610 {
+        engine.on_event(s * 1000, &alive(100_000));
         engine.on_event(s * 1000, &q(100_000, 950, 100_001, 50));
     }
     assert_eq!(engine.ledger().position(), 20);

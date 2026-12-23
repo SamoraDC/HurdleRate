@@ -45,12 +45,7 @@ async fn the_service_reproduces_the_backtester() {
     settings["feeds"].as_table_mut().unwrap().insert("reorder_ms".into(), 60_000.into());
     std::fs::write(&file, settings.to_string()).unwrap();
     let service = start(options(&dir, None)).await.unwrap();
-    until("both connections", async || {
-        let (_, health) = get(&service, "/health").await;
-        let feeds = health["details"]["feeds"].as_array()?.clone();
-        feeds.iter().all(|f| f["connected"] == true).then_some(())
-    })
-    .await;
+    connected(&service).await;
 
     let mut next = market();
     let mut recorded = [Recorded::default(), Recorded::default()];

@@ -46,6 +46,7 @@ pub struct Feeds {
     pub public_url: String,
     pub market_url: String,
     pub stale_after_ms: u64,
+    pub symbol_stale_after_ms: u64,
     pub reorder_ms: i64,
 }
 
@@ -148,6 +149,7 @@ impl Config {
         ];
         if !positive.iter().all(|v| v.is_finite() && *v > 0.0)
             || self.feeds.stale_after_ms == 0
+            || self.feeds.symbol_stale_after_ms == 0
             || !(0..=60_000).contains(&self.feeds.reorder_ms)
         {
             return Err("sizes, limits and intervals must be positive".into());
@@ -160,6 +162,28 @@ impl Config {
 }
 
 impl Setup {
+    /// Symbol, strategy and name of every book.
+    pub fn books(&self) -> Vec<(usize, usize, String)> {
+        let strategies = self.config.strategies.iter().enumerate();
+        let one = |i: usize, symbol: &String| {
+            let name = |(j, s): (usize, &StrategyConfig)| (i, j, format!("{symbol}/{}", s.name));
+            strategies.clone().map(name).collect::<Vec<_>>()
+        };
+        self.config.symbols.iter().enumerate().flat_map(|(i, s)| one(i, s)).collect()
+    }
+
+    /// Everything a measured cost depends on. Fees are left out: they are added when a cost is
+    /// reported.
+    pub fn experiment(&self, symbol: usize, strategy: usize) -> String {
+        let c = &self.config;
+        serde_json::json!({
+            "strategy": c.strategies[strategy], "model": self.models[symbol],
+            "order_usd": c.order_usd, "window_s": c.window_s, "latency_ms": c.latency_ms,
+            "decision_ms": c.decision_ms,
+        })
+        .to_string()
+    }
+
     /// Engine configuration for one book, with USD sizes converted at `price`.
     pub fn engine(&self, symbol: usize, strategy: usize, price: f64) -> EngineConfig {
         let c = &self.config;
@@ -199,6 +223,19 @@ impl Setup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A book that crosses the spread every minute is expected to lose its fees. The drawdown
+    /// limit must not end the experiment.
+    #[test]
+    fn the_shipped_limits_leave_room_for_a_year_of_fees() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config/live.toml");
+        let c = load(&path).unwrap().config;
+        let orders_per_day = 86_400.0 / c.window_s as f64;
+        let cost_bps = c.fees.taker_bps + 1.0; // and half a spread, generously
+        let per_day = orders_per_day * c.order_usd * cost_bps / 1e4;
+        let days = c.initial_equity_usd * c.risk.max_drawdown / per_day;
+        assert!(days > 365.0, "the kill switch would trip after {days:.0} days");
+    }
 
     #[test]
     fn the_shipped_configuration_loads_and_sizes_orders() {

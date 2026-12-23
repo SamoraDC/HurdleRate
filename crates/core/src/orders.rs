@@ -38,7 +38,7 @@ struct Working {
 
 #[derive(Debug, Default)]
 pub struct OrderManager {
-    next_id: OrderId,
+    last_id: OrderId,
     working: Vec<Working>,
 }
 
@@ -86,8 +86,8 @@ impl OrderManager {
     }
 
     fn order(&mut self, side: Side, px: Ticks, qty: Lots, kind: OrderKind) -> NewOrder {
-        self.next_id += 1;
-        NewOrder { id: self.next_id, side, px, qty, kind }
+        self.last_id += 1;
+        NewOrder { id: self.last_id, side, px, qty, kind }
     }
 
     pub fn register(&mut self, order: NewOrder) {
@@ -113,6 +113,15 @@ impl OrderManager {
     pub fn exposure(&self, position: Lots) -> Exposure {
         let (open_buy, open_sell) = (self.open(Side::Buy), self.open(Side::Sell));
         Exposure { position, open_buy, open_sell }
+    }
+
+    pub fn last_id(&self) -> OrderId {
+        self.last_id
+    }
+
+    /// Go on numbering after `last_id`, so that an id is never used twice in one account.
+    pub fn resume_after(&mut self, last_id: OrderId) {
+        self.last_id = self.last_id.max(last_id);
     }
 
     pub fn open_orders(&self) -> usize {

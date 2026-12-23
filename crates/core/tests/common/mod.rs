@@ -10,7 +10,7 @@ use orpflow_core::ledger::Fees;
 use orpflow_core::risk::RiskLimits;
 use orpflow_core::strategy::{Executor, Maker, Strategy, Taker};
 use orpflow_core::tca::ParentCost;
-use orpflow_core::types::{Event, Ms, Quote};
+use orpflow_core::types::{Event, Ms, Quote, Side, Trade};
 use std::collections::HashMap;
 
 /// SplitMix64: deterministic and dependency free.
@@ -263,6 +263,11 @@ pub fn drive(cfg: &EngineConfig, events: &[(Ms, Event)]) -> (Engine, Trace) {
         trace.step(&mut engine, *ts, e);
     }
     (engine, trace)
+}
+
+/// A trade that touches none of our orders. Without trades the engine does not trust the data.
+pub fn alive(bid: i64) -> Event {
+    Event::Trade(Trade { px: bid, qty: 1, aggressor: Side::Buy })
 }
 
 pub fn q(bid: i64, bid_qty: i64, ask: i64, ask_qty: i64) -> Event {

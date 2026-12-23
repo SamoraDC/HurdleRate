@@ -48,8 +48,7 @@ pub struct Core {
     setup: Setup,
     books: Vec<Book>,
     waiting: Reorder,
-    /// Time of the last event given to the engines of each symbol. An event that comes even
-    /// later than the reordering allows for is moved up to it, so that time never goes back.
+    /// Time of the last event given to the engines of each symbol.
     clock: Vec<Ms>,
     db: Sender<Write>,
     stats: Arc<EngineStats>,
@@ -64,15 +63,9 @@ impl Core {
         stats: Arc<EngineStats>,
     ) -> Result<(Self, watch::Receiver<Snapshot>), String> {
         let mut books = Vec::new();
-        for symbol in 0..setup.config.symbols.len() {
-            for strategy in 0..setup.config.strategies.len() {
-                let name = format!(
-                    "{}/{}",
-                    setup.config.symbols[symbol], setup.config.strategies[strategy].name
-                );
-                let state = saved.remove(&name).unwrap_or_default();
-                books.push(Book::new(&setup, symbol, strategy, name, state)?);
-            }
+        for (symbol, strategy, name) in setup.books() {
+            let state = saved.remove(&name).unwrap_or_default();
+            books.push(Book::new(&setup, symbol, strategy, name, state)?);
         }
         let (snapshot, rx) = watch::channel(Snapshot::of(&books));
         let clock = vec![Ms::MIN; setup.config.symbols.len()];
@@ -114,6 +107,7 @@ impl Core {
                 published = Instant::now();
             }
         }
+        self.stats.stopping.store(true, Relaxed);
         self.release_all();
         for book in &self.books {
             let _ = self.db.send(book.write(Vec::new(), Vec::new()));
@@ -128,12 +122,14 @@ impl Core {
     }
 
     fn on_market(&mut self, data: MarketData) {
-        let clock = &mut self.clock[data.symbol];
-        if data.ts < *clock {
+        let ts = data.ts;
+        if ts < self.clock[data.symbol] {
+            // Newer events have been processed. Applying this one now would put an old quote
+            // in force again, or let a trade shorten a queue that already reflects it.
             self.stats.late_events.fetch_add(1, Relaxed);
+            return;
         }
-        *clock = data.ts.max(*clock);
-        let ts = *clock;
+        self.clock[data.symbol] = ts;
         for book in self.books.iter_mut().filter(|b| b.symbol == data.symbol) {
             if !book.has_engine() {
                 let Event::Quote(q) = data.event else { continue };

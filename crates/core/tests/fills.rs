@@ -81,6 +81,7 @@ fn one_parent(resume_s: i64) -> Trace {
     let mut engine = Engine::new(&cfg).unwrap();
     let mut trace = Trace::default();
     for s in (0..=654).chain(resume_s..=730) {
+        trace.step(&mut engine, s * 1000, &alive(100_000));
         trace.step(&mut engine, s * 1000, &q(100_000, 50, 100_010, 50));
     }
     let fill = trace.executed.iter().find(|x| x.fill.ts == 654_100).expect("filled in window");
@@ -113,6 +114,7 @@ fn a_parent_finished_just_after_its_window_is_still_reported() {
     let times = (0..=653).map(|s| s * 1000).chain([659_950]).chain((661..=770).map(|s| s * 1000));
     for ts in times {
         trace.step(&mut engine, ts, &q(100_000, 50, 100_010, 50));
+        trace.step(&mut engine, ts, &alive(100_000));
     }
     assert_eq!(trace.executed[0].fill.ts, 660_050);
     let seen: Vec<_> = trace.parents.iter().map(|p| (p.start, p.side, p.qty, p.filled)).collect();

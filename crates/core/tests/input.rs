@@ -158,6 +158,7 @@ fn impossible_trades_and_times_are_ignored() {
     cfg.model = model(&[]);
     let mut engine = Engine::new(&cfg).unwrap();
     for s in 0..=601 {
+        engine.on_event(s * 1000, &alive(100_000));
         engine.on_event(s * 1000, &q(100_000, 50, 100_010, 50));
     }
     assert_eq!(engine.status().open_orders, 1, "a bid is resting");
@@ -211,6 +212,7 @@ proptest! {
         let mut m = Market::default();
         // Warm up so that the strategies actually run on the garbage.
         for s in 0..601 {
+            m.trade(s * 1000, 100_000, 1, 1);
             m.quote(s * 1000, 100_000, 50, 100_001, 50);
         }
         let mut ts = 601_000;

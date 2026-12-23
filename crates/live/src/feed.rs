@@ -18,6 +18,13 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const BACKOFF_BASE: Duration = Duration::from_millis(500);
 const BACKOFF_CAP: Duration = Duration::from_secs(30);
 const STABLE_AFTER: Duration = Duration::from_secs(60);
+/// Events stamped farther ahead of the local clock than this are corrupt. Accepting one would
+/// stop time for its symbol until the clock catches up.
+const MAX_AHEAD_MS: i64 = 10_000;
+
+fn unix_ms() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
+}
 
 /// Exponential delay with jitter, in `[step / 2, step]`.
 #[derive(Debug, Default)]
@@ -132,14 +139,13 @@ impl Feed {
                 _ => continue,
             };
             let received = Instant::now();
+            let now_ms = unix_ms();
             match wire::parse(&text, &self.grids) {
-                Ok(Parsed::Data(data)) => {
+                Ok(Parsed::Data(data)) if data.ts <= now_ms + MAX_AHEAD_MS => {
                     last = tokio::time::Instant::now();
                     self.stats.touch();
+                    self.stats.touch_symbol(data.symbol);
                     self.stats.events.fetch_add(1, Relaxed);
-                    let now_ms = SystemTime::now()
-                        .duration_since(UNIX_EPOCH)
-                        .map_or(0, |d| d.as_millis() as i64);
                     self.stats.lag.observe((now_ms - data.ts) as f64 / 1e3);
                     out.send(data, received);
                 }
@@ -153,7 +159,7 @@ impl Feed {
                     self.stats.touch();
                     self.stats.off_grid.fetch_add(1, Relaxed);
                 }
-                Err(WireError::Malformed) => {
+                Ok(Parsed::Data(_)) | Err(WireError::Malformed) => {
                     if self.stats.malformed.fetch_add(1, Relaxed) == 0 {
                         warn!(feed = self.stats.name, %text, "unreadable message");
                     }
@@ -199,7 +205,7 @@ mod tests {
     #[test]
     fn a_full_channel_drops_counts_and_marks_a_gap() {
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
-        let stats = Arc::new(FeedStats::new("test", Instant::now()));
+        let stats = Arc::new(FeedStats::new("test", Instant::now(), &[]));
         let mut out = Outbox { tx, stats: stats.clone(), gap: false };
         let quote = orpflow_core::types::Quote { bid_px: 1, bid_qty: 1, ask_px: 2, ask_qty: 1 };
         let data = MarketData { symbol: 0, ts: 0, event: orpflow_core::types::Event::Quote(quote) };

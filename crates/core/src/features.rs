@@ -36,8 +36,9 @@ const TAU_SCALE_S: f64 = 600.0;
 const TAU_VOL_S: f64 = 300.0;
 /// Scales are not trusted before this much history.
 pub const WARMUP_MS: Ms = 600_000;
-/// Without a quote for longer than this, the engine restarts from cold. Trades do not count:
-/// a frozen book is a hole in the data even while trades go on.
+/// Without quotes, or without trades, for longer than this, part of the market data is
+/// missing and the engine restarts from cold. One stream can stop while the other goes on.
+/// In the research sample the longest natural silence is 5 s for quotes and 31 s for trades.
 const MAX_GAP_MS: Ms = 60_000;
 /// Volatility floor, in ticks per square-root second.
 const VOL_FLOOR_TICKS: f64 = 0.1;
@@ -56,6 +57,7 @@ struct State {
     start: Ms,
     now: Ms,
     last_quote: Ms,
+    last_trade: Ms,
     quote: Quote,
     ofi: [f64; TAU_S.len()],
     flow: [f64; TAU_S.len()],
@@ -109,13 +111,14 @@ impl FeatureEngine {
                 *v += signed;
             }
             s.volume += t.qty as f64;
+            s.last_trade = s.last_trade.max(ts);
         }
     }
 
-    /// Something arrived. The silence is measured from the last quote and not from `now`, so
-    /// that sampling the features in between cannot hide a hole in the data.
+    /// Something arrived. Silence is measured between arrivals and not from `now`, so that
+    /// sampling the features in between cannot hide a hole in the data.
     fn receive(&mut self, ts: Ms) {
-        if self.state.as_ref().is_some_and(|s| ts - s.last_quote > MAX_GAP_MS) {
+        if self.state.as_ref().is_some_and(|s| s.has_hole(ts)) {
             self.state = None;
         }
         self.advance(ts);
@@ -136,9 +139,7 @@ impl FeatureEngine {
     }
 
     pub fn is_warm(&self) -> bool {
-        self.state
-            .as_ref()
-            .is_some_and(|s| s.now - s.start >= WARMUP_MS && s.now - s.last_quote <= MAX_GAP_MS)
+        self.state.as_ref().is_some_and(|s| s.now - s.start >= WARMUP_MS && !s.has_hole(s.now))
     }
 
     /// Current features, or `None` until the scale estimates are warm.
@@ -170,6 +171,7 @@ impl State {
             start: ts,
             now: ts,
             last_quote: ts,
+            last_trade: ts,
             quote: q,
             ofi: [0.0; TAU_S.len()],
             flow: [0.0; TAU_S.len()],
@@ -180,6 +182,10 @@ impl State {
             var_weight: 0.0,
             second_mid: q.mid(),
         }
+    }
+
+    fn has_hole(&self, ts: Ms) -> bool {
+        ts - self.last_quote.min(self.last_trade) > MAX_GAP_MS
     }
 
     fn decay_to(&mut self, ts: Ms) {
@@ -244,6 +250,8 @@ mod tests {
     use crate::types::Side;
     use proptest::prelude::*;
 
+    const SOLD: Trade = Trade { px: 1000, qty: 1, aggressor: Side::Sell };
+
     fn q(bid_px: i64, bid_qty: i64, ask_px: i64, ask_qty: i64) -> Quote {
         Quote { bid_px, bid_qty, ask_px, ask_qty }
     }
@@ -278,10 +286,31 @@ mod tests {
         assert!(f.snapshot().is_none());
         for t in 1..=600 {
             f.on_quote(t * 1000, &q(1000, 10, 1001, 10));
+            f.on_trade(t * 1000, &SOLD);
         }
         assert!(f.snapshot().is_some());
         f.on_quote(600_000 + MAX_GAP_MS + 1, &q(1000, 10, 1001, 10));
         assert!(f.snapshot().is_none(), "must restart cold after a long silence");
+    }
+
+    #[test]
+    fn one_stream_alone_is_not_enough() {
+        for quotes_stop in [false, true] {
+            let mut f = FeatureEngine::new();
+            let mut warm_at = vec![];
+            for t in 0..=2000 {
+                if t <= 700 || !quotes_stop {
+                    f.on_quote(t * 1000, &q(1000, 10, 1001, 10));
+                }
+                if t <= 700 || quotes_stop {
+                    f.on_trade(t * 1000, &SOLD);
+                }
+                if f.is_warm() {
+                    warm_at.push(t);
+                }
+            }
+            assert_eq!((warm_at[0], *warm_at.last().unwrap()), (600, 760), "{quotes_stop}");
+        }
     }
 
     #[test]
@@ -338,6 +367,7 @@ mod tests {
                 f.on_quote(0, &q(1000, 10, 1001, 12));
                 for t in 1..=610 {
                     f.on_quote(t * 1000, &q(1000 + t % 3, 10 + t % 7, 1002 + t % 3, 12));
+                    f.on_trade(t * 1000, &SOLD);
                 }
             }
             let mut cuts = cuts; cuts.sort_unstable();

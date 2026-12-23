@@ -11,6 +11,7 @@ fn planted(seed: u64, cycles: i64) -> Market {
     let mut rng = Rng(seed);
     let mut m = Market::default();
     for s in 0..601 {
+        m.trade(START + s * 1000, 100_000, 1, 1);
         m.quote(START + s * 1000, 100_000, 50, 100_001, 50);
     }
     let mut bid = 100_000;
@@ -25,6 +26,7 @@ fn planted(seed: u64, cycles: i64) -> Market {
         for k in 8..20 {
             m.quote(t + k * 100, bid, 50, bid + 1, 50);
         }
+        m.trade(t + 1900, bid, 1, 1);
     }
     m
 }

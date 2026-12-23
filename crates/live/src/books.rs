@@ -2,7 +2,7 @@
 
 use crate::config::Setup;
 use crate::engine_thread::Command;
-use crate::store::{FillRow, ParentRow, Saved, Write};
+use crate::store::{Costs, FillRow, ParentRow, Saved, Write};
 use orpflow_core::engine::{Checkpoint, Engine, Status};
 use orpflow_core::ledger::Fees;
 use orpflow_core::tca::ParentCost;
@@ -22,7 +22,8 @@ pub struct Execution {
 }
 
 impl Execution {
-    pub fn add(&mut self, saving: f64, cost: f64, maker_share: f64) {
+    pub fn add(&mut self, c: &Costs) {
+        let (saving, cost, maker_share) = (c.saving(), c.cost, c.maker_share);
         self.n += 1;
         let n = self.n as f64;
         let before = saving - self.mean_saving_bps;
@@ -124,8 +125,8 @@ impl Book {
     ) -> Result<Self, String> {
         let saved = state.state.as_deref().map(|j| restore(setup, symbol, &name, j)).transpose()?;
         let mut execution = Execution::default();
-        for (saving, cost, maker_share) in state.parents {
-            execution.add(saving, cost, maker_share);
+        for (price, touch, maker_share) in state.parents {
+            execution.add(&Costs::new(price, touch, maker_share, &setup.config.fees));
         }
         Ok(Self {
             name: name.into(),
@@ -194,13 +195,11 @@ impl Book {
     }
 
     fn parent(&mut self, p: &ParentCost, lot: f64, fees: &Fees) -> ParentRow {
-        let fee = p.maker_share * fees.maker_bps + (1.0 - p.maker_share) * fees.taker_bps;
-        let cost = p.cost_bps + fee;
-        let benchmark = p.benchmark_bps + fees.taker_bps;
-        let saving = benchmark - cost;
-        self.execution.add(saving, cost, p.maker_share);
+        let costs = Costs::new(p.cost_bps, p.benchmark_bps, p.maker_share, fees);
+        self.execution.add(&costs);
         info!(
-            book = %self.name, side = side_name(p.side), cost_bps = cost, saving_bps = saving,
+            book = %self.name, side = side_name(p.side), cost_bps = costs.cost,
+            saving_bps = costs.saving(),
             maker_share = p.maker_share, "parent completed"
         );
         ParentRow {
@@ -210,9 +209,7 @@ impl Book {
             qty: p.qty as f64 * lot,
             filled: p.filled as f64 * lot,
             price_cost_bps: p.cost_bps,
-            cost_bps: cost,
-            benchmark_bps: benchmark,
-            saving_bps: saving,
+            touch_cost_bps: p.benchmark_bps,
             maker_share: p.maker_share,
         }
     }
@@ -223,7 +220,7 @@ impl Book {
             book: self.name.clone(),
             fills,
             parents,
-            state: self.engine.as_ref().map(Engine::checkpoint),
+            state: self.engine.as_ref().map(Engine::checkpoint).or_else(|| self.saved.clone()),
             paused: self.paused,
             killed: self.killed,
         }
@@ -241,6 +238,9 @@ impl Book {
             Command::Resume => self.paused = false,
             Command::Kill => self.killed = true,
             Command::Rearm => self.killed = false,
+        }
+        if let (Command::Rearm, Some(saved)) = (command, &mut self.saved) {
+            (saved.killed, saved.peak) = (None, None);
         }
         let Some(engine) = &mut self.engine else { return };
         match command {
@@ -292,8 +292,9 @@ mod tests {
         let grid = &setup.grids[0];
         let inst = Instrument::new(&grid.symbol, grid.tick(), grid.lot()).unwrap();
         let ledger = Ledger::new(inst, setup.config.fees, Money::from_f64(100_000.0));
-        // 23% below the peak, with a limit of 20%.
-        let mut state = Checkpoint { ledger, peak: Some(Money::from_f64(130_000.0)), killed: None };
+        // 60% below the peak, with a limit of 50%.
+        let peak = Some(Money::from_f64(250_000.0));
+        let mut state = Checkpoint { ledger, peak, killed: None, last_order: 7 };
         let quote = Quote { bid_px: 500_000, bid_qty: 100, ask_px: 500_001, ask_qty: 100 };
         for _ in 0..2 {
             let json = Some(serde_json::to_string(&state).unwrap());
@@ -305,8 +306,18 @@ mod tests {
             let write = book.write(vec![], vec![]);
             assert!(write.killed);
             state = write.state.unwrap();
-            assert_eq!(state.killed, Some(KillReason::Drawdown));
+            assert_eq!((state.killed, state.last_order), (Some(KillReason::Drawdown), 7));
         }
+        // Rearming is obeyed even before the first quote creates the engine.
+        let json = Some(serde_json::to_string(&state).unwrap());
+        let saved = Saved { state: json, killed: true, ..Default::default() };
+        let mut book = Book::new(&setup, 0, 0, "b".into(), saved).unwrap();
+        book.control(Command::Rearm);
+        let write = book.write(vec![], vec![]);
+        assert_eq!((write.killed, write.state.unwrap().killed), (false, None));
+        book.start(&setup, 50_000.0);
+        book.on_event(1000, &Event::Quote(quote), &setup.config.fees);
+        assert!(!book.observe());
     }
 
     #[test]
@@ -314,7 +325,7 @@ mod tests {
         let mut e = Execution::default();
         assert_eq!(e.sd_saving_bps(), None);
         for (s, c) in [(1.0, 4.0), (2.0, 5.0), (6.0, 6.0)] {
-            e.add(s, c, 0.5);
+            e.add(&Costs { cost: c, benchmark: s + c, maker_share: 0.5 });
         }
         assert_eq!((e.n, e.mean_saving_bps, e.mean_cost_bps, e.maker_share), (3, 3.0, 5.0, 0.5));
         assert!((e.sd_saving_bps().unwrap() - 7.0_f64.sqrt()).abs() < 1e-12);

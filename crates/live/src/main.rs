@@ -22,7 +22,7 @@ fn healthcheck() -> Result<(), String> {
     let io = |e: std::io::Error| e.to_string();
     let mut stream = TcpStream::connect_timeout(&address, HEALTHCHECK_TIMEOUT).map_err(io)?;
     stream.set_read_timeout(Some(HEALTHCHECK_TIMEOUT)).map_err(io)?;
-    let request = "GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+    let request = "GET /live HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
     stream.write_all(request.as_bytes()).map_err(io)?;
     let mut status = [0; 12];
     stream.read_exact(&mut status).map_err(io)?;
@@ -67,7 +67,12 @@ fn main() -> ExitCode {
                 .enable_all()
                 .build()
                 .map_err(|e| e.to_string())
-                .and_then(|rt| rt.block_on(serve()))
+                .and_then(|rt| {
+                    let outcome = rt.block_on(serve());
+                    // Do not wait for the queries of slow clients.
+                    rt.shutdown_background();
+                    outcome
+                })
         }
     };
     match outcome {

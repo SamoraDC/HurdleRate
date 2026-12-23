@@ -52,9 +52,11 @@ impl Histogram {
 pub struct FeedStats {
     pub name: &'static str,
     pub connected: AtomicBool,
-    /// Milliseconds after `started` plus one; zero means no message yet.
-    last_message: AtomicU64,
     started: Instant,
+    /// Times are milliseconds after `started` plus one; zero means not yet.
+    last_message: AtomicU64,
+    /// Last event of each symbol that the engine could use.
+    symbols: Vec<(String, AtomicU64)>,
     pub events: AtomicU64,
     pub reconnects: AtomicU64,
     pub connect_failures: AtomicU64,
@@ -66,12 +68,13 @@ pub struct FeedStats {
 }
 
 impl FeedStats {
-    pub fn new(name: &'static str, started: Instant) -> Self {
+    pub fn new(name: &'static str, started: Instant, symbols: &[String]) -> Self {
         Self {
             name,
             connected: AtomicBool::new(false),
-            last_message: AtomicU64::new(0),
             started,
+            last_message: AtomicU64::new(0),
+            symbols: symbols.iter().map(|s| (s.clone(), AtomicU64::new(0))).collect(),
             events: AtomicU64::new(0),
             reconnects: AtomicU64::new(0),
             connect_failures: AtomicU64::new(0),
@@ -83,13 +86,31 @@ impl FeedStats {
         }
     }
 
+    fn now(&self) -> u64 {
+        self.started.elapsed().as_millis() as u64 + 1
+    }
+
+    fn age(&self, time: &AtomicU64) -> Option<u64> {
+        let at = time.load(Relaxed);
+        (at > 0).then(|| self.now().saturating_sub(at))
+    }
+
+    /// The connection delivers something.
     pub fn touch(&self) {
-        self.last_message.store(self.started.elapsed().as_millis() as u64 + 1, Relaxed);
+        self.last_message.store(self.now(), Relaxed);
+    }
+
+    /// It delivers something usable about this symbol.
+    pub fn touch_symbol(&self, symbol: usize) {
+        self.symbols[symbol].1.store(self.now(), Relaxed);
     }
 
     pub fn last_message_age_ms(&self) -> Option<u64> {
-        let at = self.last_message.load(Relaxed).checked_sub(1)?;
-        Some((self.started.elapsed().as_millis() as u64).saturating_sub(at))
+        self.age(&self.last_message)
+    }
+
+    pub fn symbol_ages_ms(&self) -> impl Iterator<Item = (&str, Option<u64>)> {
+        self.symbols.iter().map(|(name, at)| (name.as_str(), self.age(at)))
     }
 }
 
@@ -98,9 +119,13 @@ pub struct EngineStats {
     /// How far the engine thread lags behind the feeds, not counting the reordering wait.
     pub delay: Histogram,
     pub gaps: AtomicU64,
-    /// Events that came too late to be put back in order.
+    /// Events dropped because they came too late to be put back in order.
     pub late_events: AtomicU64,
     pub db_errors: AtomicU64,
+    /// The last database write failed and is being repeated.
+    pub db_failing: AtomicBool,
+    /// The service is shutting down, so nothing may be repeated for ever.
+    pub stopping: AtomicBool,
 }
 
 impl Default for EngineStats {
@@ -110,6 +135,8 @@ impl Default for EngineStats {
             gaps: AtomicU64::new(0),
             late_events: AtomicU64::new(0),
             db_errors: AtomicU64::new(0),
+            db_failing: AtomicBool::new(false),
+            stopping: AtomicBool::new(false),
         }
     }
 }
@@ -142,6 +169,15 @@ pub fn render(out: &mut String, feeds: &[std::sync::Arc<FeedStats>], engine: &En
             if let Some(v) = read(f) {
                 let _ = writeln!(out, "{name}{{feed=\"{}\"}} {v}", f.name);
             }
+        }
+    }
+    header(out, "orpflow_symbol_seconds_since_last_event", "gauge");
+    for f in feeds {
+        for (symbol, age) in f.symbol_ages_ms() {
+            let Some(ms) = age else { continue };
+            let labels = format!("feed=\"{}\",symbol=\"{symbol}\"", f.name);
+            let seconds = ms as f64 / 1e3;
+            let _ = writeln!(out, "orpflow_symbol_seconds_since_last_event{{{labels}}} {seconds}");
         }
     }
     header(out, "orpflow_exchange_lag_seconds", "histogram");

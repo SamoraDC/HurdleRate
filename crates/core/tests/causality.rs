@@ -143,6 +143,7 @@ fn same_events_same_bits_and_observers_do_not_interfere() {
 fn research_features_go_cold_after_a_gap_like_the_engine_does() {
     let mut m = Market::default();
     for s in 0..700 {
+        m.trade(s * 1000, 1000, 1, 1);
         m.quote(s * 1000, 1000, 10, 1001, 10);
     }
     let back = 700_000 + 300_000;
@@ -150,6 +151,7 @@ fn research_features_go_cold_after_a_gap_like_the_engine_does() {
         m.trade(s * 1000, 1000, 1, -1);
     }
     for s in 0..100 {
+        m.trade(back + s * 1000, 1000, 1, 1);
         m.quote(back + s * 1000, 1000, 10, 1001, 10);
     }
     let mut live = FeatureEngine::new();
@@ -160,4 +162,6 @@ fn research_features_go_cold_after_a_gap_like_the_engine_does() {
     let table = sample_features(&m.quotes(), &m.trades(), 1000).unwrap();
     let after = table.ts.iter().filter(|t| **t > 700_000 + 60_000).count();
     assert_eq!(after, 0, "rows emitted during and after the hole");
+    let before = table.ts.iter().filter(|t| **t < 700_000).count();
+    assert!(before > 90, "the features were warm before it");
 }

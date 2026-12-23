@@ -144,6 +144,7 @@ pub fn workspace(name: &str, url: &str) -> PathBuf {
     feeds.insert("public_url".into(), format!("{url}/public/stream").into());
     feeds.insert("market_url".into(), format!("{url}/market/stream").into());
     feeds.insert("stale_after_ms".into(), 1500.into());
+    feeds.insert("symbol_stale_after_ms".into(), 1500.into());
     std::fs::write(dir.join("live.toml"), config.to_string()).unwrap();
     dir
 }
@@ -202,4 +203,29 @@ pub async fn until<T>(what: &str, mut check: impl AsyncFnMut() -> Option<T>) -> 
         assert!(Instant::now() < deadline, "timed out waiting for {what}");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+}
+
+pub async fn connected(service: &Service) {
+    until("both connections", async || {
+        let (_, health) = get(service, "/health").await;
+        let feeds = health["details"]["feeds"].as_array()?.clone();
+        feeds.iter().all(|f| f["connected"] == true).then_some(())
+    })
+    .await;
+}
+
+/// Send steps of the script, each frame as changed by `map`, then wait until the events held
+/// back for reordering have been processed, stored and published.
+pub async fn play(
+    exchange: &Exchange,
+    steps: std::ops::Range<i64>,
+    map: impl Fn(i64, Frame) -> Option<Frame>,
+) {
+    for step in steps {
+        for frame in script(step).into_iter().filter_map(|f| map(step, f)) {
+            let _ = exchange.frames.send(frame);
+        }
+        tokio::time::sleep(Duration::from_micros(1500)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(1100)).await;
 }
