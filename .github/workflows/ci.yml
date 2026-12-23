@@ -146,6 +146,8 @@ jobs:
           ignore-unfixed: true
           exit-code: "1"
           format: sarif
+          # Without this the action ignores the severity filter for SARIF output.
+          limit-severities-for-sarif: true
           output: trivy-results.sarif
 
       - name: Upload Trivy results

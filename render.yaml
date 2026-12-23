@@ -9,7 +9,9 @@ services:
     dockerContext: .
     region: oregon # cannot be changed after the service exists
     plan: starter
-    healthCheckPath: /health
+    # /live and not /health: Render restarts an instance that fails this check for a minute, and
+    # a restart does not bring back an exchange that is down.
+    healthCheckPath: /live
 
     # Deploy only when CI checks pass on the linked branch.
     autoDeployTrigger: checksPass

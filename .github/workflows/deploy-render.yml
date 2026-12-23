@@ -38,6 +38,8 @@ jobs:
 
       - name: Trigger the deploy hook
         run: |
+          # Deploys the newest commit of the linked branch, whatever its CI says. The hook also
+          # takes a commit (`ref`), but Render then switches automatic deploys off.
           curl -fsS -X POST --connect-timeout 10 --max-time 30 "$DEPLOY_HOOK_URL" -o hook.json
           echo "deploy accepted: $(jq -c . hook.json 2>/dev/null || echo '(no body)')"
 

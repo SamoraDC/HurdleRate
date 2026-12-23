@@ -41,6 +41,8 @@ def metrics_doc(books=(BOOK,)) -> dict:
                 "book": b,
                 "symbol": b.split("/")[0],
                 "strategy": b.split("/")[1],
+                "killed": None,
+                "paused": False,
                 "equity": 10000.0,
                 "fees_paid": 1.0,
                 "turnover": 1.0,
@@ -156,6 +158,21 @@ def test_the_day_in_progress_is_not_counted(service, readme):
     run(serve_json(service, metrics_doc(), [*daily_rows(), today]), readme)
 
     assert readme.read_text(encoding="utf-8") == complete
+
+
+def test_stopped_and_forgotten_books(service, readme, tmp_path):
+    doc = metrics_doc((BOOK, "ETHUSDT/timed"))
+    doc["books"][0]["killed"], doc["books"][1]["paused"] = "drawdown", True
+    base = serve_json(service, doc, daily_rows() + daily_rows(book="BTCUSDT/old name"))
+    out = tmp_path / "summary.txt"
+
+    assert run(base, readme, "--summary", str(out)).returncode == 0
+
+    text = readme.read_text(encoding="utf-8")
+    assert f"| {BOOK} (stopped: drawdown) | 6 |" in text
+    assert "| ETHUSDT/timed (stopped: paused) | 0 |" in text
+    assert "old name" not in text
+    assert "stopped: drawdown" in out.read_text(encoding="utf-8")
 
 
 def test_summary_repeats_the_saving_of_every_book(service, readme, tmp_path):

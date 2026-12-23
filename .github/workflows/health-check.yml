@@ -1,5 +1,9 @@
 name: Health Check
 
+# Reports when the service is not measuring: a feed is down, a symbol has gone silent, or the
+# database refuses writes. It restarts nothing. Render restarts a process that hangs, and a
+# restart cannot repair an exchange that is down.
+
 on:
   schedule:
     - cron: "*/15 * * * *"
@@ -21,50 +25,20 @@ jobs:
       SERVICE_URL: ${{ secrets.RENDER_SERVICE_URL || 'https://orp-flow-trading.onrender.com' }}
     steps:
       # Three probes, 30 seconds apart, before the service is called unhealthy.
-      # A 503 with details.shabbat_pause set is the planned pause, not a failure.
       - name: Probe /health (up to three attempts)
-        id: probe
-        continue-on-error: true
         run: |
           for attempt in 1 2 3; do
             code=$(curl -s -o health.json -w '%{http_code}' --connect-timeout 20 --max-time 30 "$SERVICE_URL/health" || echo 000)
             if [ "$code" = "200" ]; then
               echo "healthy (attempt $attempt)"
-              jq -c . health.json 2>/dev/null || true
-              exit 0
-            fi
-            if [ "$code" = "503" ] && [ "$(jq -r '.details.shabbat_pause // false' health.json 2>/dev/null)" = "true" ]; then
-              echo "planned Shabbat pause (attempt $attempt)"
               exit 0
             fi
             echo "attempt $attempt: HTTP $code"
+            jq -c .details health.json 2>/dev/null || true
             [ "$attempt" -lt 3 ] && sleep 30
           done
           echo "unhealthy after 3 attempts" >&2
           exit 1
-
-      - name: Restart through the deploy hook after repeated failures
-        if: steps.probe.outcome == 'failure'
-        env:
-          DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
-        run: |
-          if [ -z "$DEPLOY_HOOK_URL" ]; then
-            echo "RENDER_DEPLOY_HOOK_URL is not set; no restart was triggered" >&2
-            exit 0
-          fi
-          curl -fsS -X POST --connect-timeout 10 --max-time 30 "$DEPLOY_HOOK_URL" -o /dev/null \
-            && echo "redeploy triggered through the deploy hook"
-
-      # The job must end red when the service is unhealthy. The probe step above continues
-      # on error so that the restart and the alert can run; this step turns the result red.
-      - name: Verdict
-        if: always()
-        run: |
-          if [ "${{ steps.probe.outcome }}" = "failure" ]; then
-            echo "ORPFlow /health is failing" >&2
-            exit 1
-          fi
-          echo "ORPFlow /health is OK"
 
       - name: Telegram alert
         if: failure()
@@ -76,7 +50,7 @@ jobs:
             echo "Telegram is not configured; no alert sent"
             exit 0
           fi
-          text="ORPFlow health check failed after three probes. A redeploy was requested if RENDER_DEPLOY_HOOK_URL is set. Check https://dashboard.render.com"
+          text="ORPFlow is not measuring: /health failed three probes. Details in the workflow log and at $SERVICE_URL/health"
           curl -fsS -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
             --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
             --data-urlencode "text=${text}" \

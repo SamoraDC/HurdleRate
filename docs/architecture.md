@@ -103,7 +103,9 @@ never lock a position in.
 | Pause, kill, drawdown, dead feed and Shabbat do what they say | `crates/core/tests/controls.rs` |
 | Bad data and bad configuration are refused or ignored, never a panic | `crates/core/tests/input.rs` |
 | A planted signal is found, and noise is not | `crates/core/tests/signal.rs` |
+| The service and the backtester produce the same orders from the same events | `crates/live/tests/parity.rs` |
 | Reconnects, control commands, restarts, shutdown | `crates/live/tests/service.rs` |
+| Missing streams, corrupt times, a locked database, changed settings: noticed, and no false number is published | `crates/live/tests/failures.rs` |
 
 ## The live service
 
@@ -116,11 +118,14 @@ symbol traded by one execution policy.
   arrive, one trade would shorten the simulated queue twice and passive orders would look
   better than they are. Events therefore wait 0.5 s and are processed by exchange time, in
   the order the backtester uses. Fills are computed in exchange time, so the wait does not
-  change the simulated latency.
-- **Gaps.** After a reconnect, features restart from cold and need ten minutes. Meanwhile a
-  book cancels its orders, keeps its position and trades nothing. Limits stay active.
+  change the simulated latency. What arrives even later is dropped and counted.
+- **Gaps.** After a reconnect, or a minute without quotes or without trades of a symbol, the
+  features restart from cold and need ten minutes. Meanwhile a book cancels its orders, keeps
+  its position and trades nothing. Limits stay active. The engine itself applies the rule, so
+  research treats holes in recorded data the same way.
 - **State.** Fills, parent orders and the account are written to SQLite in one transaction. A
-  saved account for another contract size is refused, not overwritten.
+  write that fails is repeated until it succeeds. A saved account for another contract size is
+  refused, not overwritten.
 - **Reading.** HTTP handlers see snapshots published four times a second. They never touch an
   engine.
 

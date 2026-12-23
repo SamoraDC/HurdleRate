@@ -4,8 +4,9 @@
 
 symbols = ["BTCUSDT", "ETHUSDT"]
 
-# Paper capital of each book (one book per symbol and strategy).
-initial_equity_usd = 100_000
+# Paper capital of each book (one book per symbol and strategy). It only matters for the
+# drawdown limit below. An account that exists keeps the capital it started with.
+initial_equity_usd = 10_000_000
 # Size of each parent order. Converted to lots at the first quote after start. Keep it small
 # next to the displayed depth, or the simulated fills are not believable.
 order_usd = 10_000
@@ -31,9 +32,10 @@ price_band_bps = 20.0
 # Passive books re-quote whenever the touch moves; a low limit would change their behaviour
 # compared with research, which used 50.
 max_orders_per_sec = 50.0
-# Kill switch: fraction of the equity peak that may be lost. Paying fees is the expected
-# outcome of an execution test, so this is loose: 20 % of 100 000 USD.
-max_drawdown = 0.20
+# Kill switch: fraction of the equity peak that may be lost. Losing the fees is the expected
+# outcome of an execution test: crossing 1,440 orders of 10,000 USD a day costs about 7,200 USD.
+# This leaves room for almost two years of it.
+max_drawdown = 0.5
 # Quotes older than this block trading.
 max_quote_age_ms = 5000
 
@@ -42,8 +44,11 @@ max_quote_age_ms = 5000
 # then delivers nothing.
 public_url = "wss://fstream.binance.com/public/stream"
 market_url = "wss://fstream.binance.com/market/stream"
-# A connection silent for this long is dropped and reopened; /health uses it too.
+# A connection silent for this long is dropped and reopened.
 stale_after_ms = 10_000
+# /health reports a symbol without a usable quote or trade for this long. The engine does not
+# measure anything then either: it wants both streams within the last minute.
+symbol_stale_after_ms = 60_000
 # Trades arrive later than the book changes they caused, by up to 0.4 s when this was
 # measured. Events wait this long, in exchange time, so that they can be put back in order.
 reorder_ms = 500

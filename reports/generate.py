@@ -136,7 +136,7 @@ def _is_count(v: object) -> bool:
 
 
 def parse_metrics(doc: object) -> tuple[str, dict[str, dict]]:
-    """Return the generated_at stamp and the forecast fields of each book."""
+    """Return the generated_at stamp, and forecast quality and state of each book."""
     _require(isinstance(doc, dict), "/metrics is not an object")
     generated = doc.get("generated_at")
     _require(isinstance(generated, str) and generated != "", "generated_at missing")
@@ -153,7 +153,10 @@ def parse_metrics(doc: object) -> tuple[str, dict[str, dict]]:
         _require(_is_count(fc.get("n")), f"{name}: forecast.n is not a count")
         ic = fc.get("ic")
         _require(ic is None or _is_number(ic), f"{name}: forecast.ic is not a number")
-        out[name] = {"n": fc["n"], "ic": ic}
+        killed, paused = b.get("killed"), b.get("paused")
+        _require(killed is None or isinstance(killed, str), f"{name}: killed is not a reason")
+        _require(isinstance(paused, bool), f"{name}: paused is missing")
+        out[name] = {"n": fc["n"], "ic": ic, "stopped": killed or ("paused" if paused else None)}
     return generated, out
 
 
@@ -166,7 +169,9 @@ def parse_daily(doc: object, books: dict[str, dict]) -> dict[str, list[dict]]:
         _require(isinstance(row, dict), "daily row is not an object")
         day, book, n = row.get("day"), row.get("book"), row.get("n")
         _require(isinstance(day, str) and DAY_RE.match(day) is not None, f"bad day {day!r}")
-        _require(isinstance(book, str) and book in books, f"daily row for unknown book {book!r}")
+        _require(isinstance(book, str), f"bad book {book!r}")
+        if book not in books:
+            continue  # history of a book that is no longer configured
         _require((book, day) not in seen, f"{book} {day} listed twice")
         seen.add((book, day))
         _require(_is_count(n), f"{book} {day}: n is not a count")
@@ -209,6 +214,11 @@ def summarise(rows: list[dict]) -> dict:
     return {"days": days, "orders": orders, "cost": cost, "maker": maker, "saving": mean, "ci": ci}
 
 
+def _title(name: str, book: dict) -> str:
+    """A stopped book collects nothing, however fresh the date above the table looks."""
+    return f"{name} (stopped: {book['stopped']})" if book["stopped"] else name
+
+
 def _bps(v: float | None) -> str:
     return "–" if v is None else f"{v:.2f}"
 
@@ -246,7 +256,7 @@ def build_block(generated: str, books: dict[str, dict], per_book: dict[str, list
             s = summarise(per_book[name])
             maker = "–" if s["maker"] is None else f"{s['maker']:.2f}"
             cells = [
-                name.replace("|", "\\|"),
+                _title(name, books[name]).replace("|", "\\|"),
                 str(s["days"]),
                 str(s["orders"]),
                 _bps(s["cost"]),
@@ -272,7 +282,8 @@ def build_summary(books: dict[str, dict], per_book: dict[str, list[dict]]) -> st
     lines = ["ORPFlow daily report (paper trading)", "Saving vs crossing on arrival, bps:"]
     for name in books:
         s = summarise(per_book[name])
-        lines.append(f"{name}: {_saving_cell(s)}, {s['orders']} orders in {s['days']} days")
+        title = _title(name, books[name])
+        lines.append(f"{title}: {_saving_cell(s)}, {s['orders']} orders in {s['days']} days")
     return "\n".join(lines) + "\n"
 
 
