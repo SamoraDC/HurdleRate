@@ -2,85 +2,82 @@ name: Health Check
 
 on:
   schedule:
-    # Run every 15 minutes
-    - cron: '*/15 * * * *'
+    - cron: "*/15 * * * *"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: health-check
+  cancel-in-progress: false
+
 jobs:
-  health-check:
-    name: System Health Check
-    runs-on: ubuntu-latest
-
+  health:
+    name: Probe /health
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      SERVICE_URL: ${{ secrets.RENDER_SERVICE_URL || 'https://orp-flow-trading.onrender.com' }}
     steps:
-      - name: Check API Health
-        id: health
-        env:
-          RENDER_SERVICE_URL: ${{ secrets.RENDER_SERVICE_URL }}
+      # Three probes, 30 seconds apart, before the service is called unhealthy.
+      # A 503 with details.shabbat_pause set is the planned pause, not a failure.
+      - name: Probe /health (up to three attempts)
+        id: probe
+        continue-on-error: true
         run: |
-          # Use secret URL or fallback to default service name
-          SERVICE_URL="${RENDER_SERVICE_URL:-https://orp-flow-trading.onrender.com}"
+          for attempt in 1 2 3; do
+            code=$(curl -s -o health.json -w '%{http_code}' --connect-timeout 20 --max-time 30 "$SERVICE_URL/health" || echo 000)
+            if [ "$code" = "200" ]; then
+              echo "healthy (attempt $attempt)"
+              jq -c . health.json 2>/dev/null || true
+              exit 0
+            fi
+            if [ "$code" = "503" ] && [ "$(jq -r '.details.shabbat_pause // false' health.json 2>/dev/null)" = "true" ]; then
+              echo "planned Shabbat pause (attempt $attempt)"
+              exit 0
+            fi
+            echo "attempt $attempt: HTTP $code"
+            [ "$attempt" -lt 3 ] && sleep 30
+          done
+          echo "unhealthy after 3 attempts" >&2
+          exit 1
 
-          echo "Checking health at: $SERVICE_URL/health"
-          response=$(curl -s -o response.json -w "%{http_code}" "$SERVICE_URL/health" --connect-timeout 30 --max-time 60 || echo "000")
-
-          if [ "$response" = "200" ]; then
-            echo "status=healthy" >> $GITHUB_OUTPUT
-            echo "✅ API is healthy"
-            cat response.json | jq . 2>/dev/null || cat response.json
-          else
-            echo "status=unhealthy" >> $GITHUB_OUTPUT
-            echo "❌ API returned status: $response"
-            cat response.json 2>/dev/null || echo "No response body"
+      - name: Restart through the deploy hook after repeated failures
+        if: steps.probe.outcome == 'failure'
+        env:
+          DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "$DEPLOY_HOOK_URL" ]; then
+            echo "RENDER_DEPLOY_HOOK_URL is not set; no restart was triggered" >&2
+            exit 0
           fi
+          curl -fsS -X POST --connect-timeout 10 --max-time 30 "$DEPLOY_HOOK_URL" -o /dev/null \
+            && echo "redeploy triggered through the deploy hook"
 
-      - name: Check if Shabbat pause
-        id: shabbat
-        if: steps.health.outputs.status == 'healthy'
+      # The job must end red when the service is unhealthy. The probe step above continues
+      # on error so that the restart and the alert can run; this step turns the result red.
+      - name: Verdict
+        if: always()
         run: |
-          status=$(cat response.json | jq -r '.details.shabbat_pause // false' 2>/dev/null || echo "false")
-          echo "shabbat_pause=$status" >> $GITHUB_OUTPUT
-          echo "🕯️ Shabbat pause: $status"
-
-      - name: Get system metrics
-        if: steps.health.outputs.status == 'healthy'
-        env:
-          RENDER_SERVICE_URL: ${{ secrets.RENDER_SERVICE_URL }}
-        run: |
-          SERVICE_URL="${RENDER_SERVICE_URL:-https://orp-flow-trading.onrender.com}"
-
-          echo "📊 Fetching metrics..."
-          curl -s "$SERVICE_URL/metrics" --connect-timeout 10 | jq . 2>/dev/null || echo "Metrics not available"
-
-      - name: Restart if unhealthy
-        if: steps.health.outputs.status == 'unhealthy'
-        env:
-          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
-        run: |
-          echo "⚠️ System unhealthy, attempting restart..."
-
-          if [ -n "$RENDER_DEPLOY_HOOK_URL" ]; then
-            # Trigger redeploy via Render deploy hook
-            curl -X POST "$RENDER_DEPLOY_HOOK_URL"
-            echo "🔄 Redeploy triggered via Render deploy hook"
-          else
-            echo "⚠️ RENDER_DEPLOY_HOOK_URL not configured. Cannot trigger restart."
-            echo "Set up a deploy hook in Render Dashboard → Settings → Deploy Hook"
+          if [ "${{ steps.probe.outcome }}" = "failure" ]; then
+            echo "ORPFlow /health is failing" >&2
+            exit 1
           fi
+          echo "ORPFlow /health is OK"
 
-      - name: Send alert on failure
+      - name: Telegram alert
         if: failure()
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
-          if [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ]; then
-            MESSAGE="⚠️ ORPFlow Health Check Failed
-
-The system may be down. Automatic restart attempted.
-
-Check: https://dashboard.render.com"
-            curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
-              -d "chat_id=${TELEGRAM_CHAT_ID}" \
-              -d "text=${MESSAGE}" \
-              -d "parse_mode=HTML"
+          if [ -z "$TELEGRAM_BOT_TOKEN" ] || [ -z "$TELEGRAM_CHAT_ID" ]; then
+            echo "Telegram is not configured; no alert sent"
+            exit 0
           fi
+          text="ORPFlow health check failed after three probes. A redeploy was requested if RENDER_DEPLOY_HOOK_URL is set. Check https://dashboard.render.com"
+          curl -fsS -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
+            --data-urlencode "text=${text}" \
+            -o /dev/null || echo "Telegram alert could not be delivered"
