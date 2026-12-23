@@ -1,9 +1,11 @@
 name: CI
 
+# By hand only for now: nothing here may use Actions minutes by itself. `make lint` and
+# `make test` run the same checks locally. To run on every change again, use
+#   pull_request:
+#   push: { branches: [main] }
 on:
-  pull_request:
-  push:
-    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read

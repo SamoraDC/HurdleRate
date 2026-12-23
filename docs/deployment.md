@@ -3,6 +3,9 @@
 The live service is one binary, `orpflow-live`, with one configuration file. It needs no API
 key and no database server. It places no real orders.
 
+**Nothing is deployed at the moment.** The workflows below run only when started by hand, and
+none of them is needed to use the project.
+
 ## Run it locally
 
 ```bash
@@ -21,8 +24,9 @@ ten minutes, once the features are warm.
 the service; for a service that already exists, add it by hand in the dashboard. Without a
 token the control endpoints stay switched off.
 
-After that, Render deploys every commit on the linked branch whose CI checks pass. Commits
-that only touch documentation, research or `legacy/` do not deploy. Render restarts the service
+After that, Render deploys every commit on the linked branch whose CI checks pass, so it needs
+`ci.yml` to run on that branch. Commits that only touch documentation, research or `legacy/` do
+not deploy. Render restarts the service
 when `/live` fails, which means that the process hangs. A feed that is down does not cause
 restarts.
 
@@ -86,9 +90,9 @@ Without a body, a command applies to every book. Control state survives restarts
 
 | Workflow | When | What |
 |---|---|---|
-| `ci.yml` | Pull requests and `main` | Format, lint and tests for Rust and Python, image build, vulnerability scan |
-| `daily-report.yml` | 00:00 UTC | Reads `/daily` and `/metrics`, updates the table in the README |
-| `health-check.yml` | Every 15 minutes | Probes `/health`; after three failures it fails and sends an alert. It restarts nothing |
+| `ci.yml` | By hand | Format, lint and tests for Rust and Python, image build, vulnerability scan |
+| `daily-report.yml` | By hand; meant for once a day | Reads `/daily` and `/metrics`, updates the table in the README |
+| `health-check.yml` | By hand; meant for every few minutes | Probes `/health`; after three failures it fails and sends an alert. It restarts nothing |
 | `deploy-render.yml` | By hand | Triggers a deploy and waits until the new process is healthy |
 
 Repository secrets, all optional: `RENDER_SERVICE_URL` (defaults to

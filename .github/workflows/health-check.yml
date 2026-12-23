@@ -4,9 +4,9 @@ name: Health Check
 # database refuses writes. It restarts nothing. Render restarts a process that hangs, and a
 # restart cannot repair an exchange that is down.
 
+# By hand only while nothing is deployed. Every 15 minutes (cron: "*/15 * * * *") costs about
+# 2,900 runs a month.
 on:
-  schedule:
-    - cron: "*/15 * * * *"
   workflow_dispatch:
 
 permissions:

@@ -1,8 +1,7 @@
 name: Daily Report
 
+# By hand only while nothing is deployed. The daily schedule was cron: "0 0 * * *".
 on:
-  schedule:
-    - cron: "0 0 * * *" # 00:00 UTC
   workflow_dispatch:
 
 permissions:

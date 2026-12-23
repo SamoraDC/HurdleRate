@@ -3,8 +3,6 @@
 **Order-flow research platform for Binance perpetual futures: tick data, honest backtests and
 live paper trading on one Rust engine.**
 
-[![CI](https://github.com/SamoraDC/ORPFlow/actions/workflows/ci.yml/badge.svg)](https://github.com/SamoraDC/ORPFlow/actions/workflows/ci.yml)
-[![Health check](https://github.com/SamoraDC/ORPFlow/actions/workflows/health-check.yml/badge.svg)](https://github.com/SamoraDC/ORPFlow/actions/workflows/health-check.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 The best bid and ask of a liquid future change hundreds of times per second. ORPFlow measures
@@ -80,7 +78,8 @@ how the results depend on latency and queue assumptions, and the limits.
 <!-- METRICS_START -->
 ## Live Performance
 
-Paper trading, no real money. The table is filled in once the service has run for a day.
+Paper trading, no real money. The service is not deployed at the moment, so there is nothing to
+show yet.
 <!-- METRICS_END -->
 
 ## Quick start
