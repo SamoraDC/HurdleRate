@@ -52,7 +52,7 @@ the same for the plain queue imbalance, and how much of the forecast move came t
 is perfect).
 
 <!-- RESULT signal -->
-|  | IC, dev | IC, holdout | by day | queue imbalance alone | slope |
+| IC | dev | holdout | holdout, by day | holdout, queue alone | slope, holdout |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | BTCUSDT | 0.179 | 0.160 [0.08, 0.24] | 0.04 to 0.26 | 0.158 | 1.02 |
 | ETHUSDT | 0.161 | 0.130 [0.06, 0.20] | 0.04 to 0.25 | 0.131 | 0.95 |

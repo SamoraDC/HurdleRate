@@ -84,16 +84,23 @@ def signal_table(r: Results) -> str:
                 f"{np.mean(holdout['horizon'][h]['slope']):.2f}",
             ]
         )
-    header = ["", "IC, dev", "IC, holdout", "by day", "queue imbalance alone", "slope"]
+    header = ["IC", "dev", "holdout", "holdout, by day", "holdout, queue alone", "slope, holdout"]
     return _table(header, rows)
 
 
 def ablation_table(r: Results) -> str:
-    names = ["all", "only queue", "only ofi", "only momentum", "only flow", "without queue"]
+    names = {
+        "all 13": "all",
+        "queue only": "only queue",
+        "order flow only": "only ofi",
+        "momentum only": "only momentum",
+        "trade flow only": "only flow",
+        "without queue": "without queue",
+    }
     rows = []
     for symbol in r.symbols:
         a = r.split("dev")[symbol]["ablation"]
-        rows.append([symbol, *(f"{np.mean(a[n]):.3f}" for n in names)])
+        rows.append([symbol, *(f"{np.mean(a[n]):.3f}" for n in names.values())])
     return _table(["IC, dev", *names], rows)
 
 

@@ -47,7 +47,7 @@ per day. The slope says how much of the forecast comes true: 1 means that a fore
 queue imbalance as it is, with nothing fitted.
 
 <!-- RESULT signal -->
-|  | IC, dev | IC, holdout | by day | queue imbalance alone | slope |
+| IC | dev | holdout | holdout, by day | holdout, queue alone | slope, holdout |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | BTCUSDT | 0.179 | 0.160 [0.08, 0.24] | 0.04 to 0.26 | 0.158 | 1.02 |
 | ETHUSDT | 0.161 | 0.130 [0.06, 0.20] | 0.04 to 0.25 | 0.131 | 0.95 |
@@ -58,21 +58,21 @@ queue imbalance as it is, with nothing fitted.
 
 **The forecast is the queue.** On the holdout the other twelve features change nothing that can
 be told from zero. On the development days they add 0.003 to 0.008. On their own, all twelve
-together reach about 60 % of its IC, and the best of them, order flow, is the same queue seen
-through its changes:
+together reach less than two thirds of its IC, and the best of them, order flow, is the same
+queue seen through its changes:
 
 <!-- RESULT ablation -->
-| IC, dev | all | only queue | only ofi | only momentum | only flow | without queue |
+| IC, dev | all 13 | queue only | order flow only | momentum only | trade flow only | without queue |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | BTCUSDT | 0.179 | 0.176 | 0.110 | 0.069 | 0.042 | 0.112 |
 | ETHUSDT | 0.161 | 0.158 | 0.099 | 0.057 | 0.027 | 0.102 |
 | XRPUSDT | 0.160 | 0.152 | 0.073 | 0.031 | 0.023 | 0.092 |
 <!-- /RESULT -->
 
-**It is better in quiet markets.** The size of the forecast hardly changes, while the size of
-the moves does. Across the holdout days, the rank correlation between IC and volatility is
-between −0.92 and −0.96. The three symbols have good and bad days together, so they are not three
-independent confirmations.
+**It is better in quiet markets.** From the calmest to the wildest holdout day the size of the
+forecast changes by a factor of 1.3 to 1.5, and the size of the moves by a factor of 5 to 8. The
+rank correlation between IC and volatility across days is between −0.92 and −0.96. The three
+symbols have good and bad days together, so they are not three independent confirmations.
 
 ## Why it is not a strategy
 
@@ -145,8 +145,8 @@ numbers are money saved.
 
 - **The forecast helps an order that must cross.** It changes only the moment, so the saving is
   the same at every fee tier. Doing the opposite of what it says costs money. It is an average:
-  only 33 to 40 % of the orders end up better than by crossing at once, but they gain more than
-  the others lose.
+  only 33 to 40 % of the orders end up better than by crossing at once, but together they
+  gain more than the others lose.
 - **Resting saves more, through the fee.** Before fees it loses: a resting order is filled most
   easily when the price is about to move through it. The lower maker fee pays for that and more.
 - **The forecast does not improve on resting.** Giving up the queue early because of the
@@ -185,10 +185,9 @@ Mean saving in bps under three assumptions:
   forecast works, timing pays, and resting pays at base fees: these hold for every symbol. The
   fourth said that no standalone configuration makes money, which is true but for the 17 USD a
   day above. Everything else shown for the holdout is description.
-- **One correction afterwards.** Two independent reviews of the code found defects in the
-  simulated exchange, mainly that size displayed at the best price could be used again at every
-  update. The holdout was computed again with the corrected engine and the same model, parameters
-  and hypotheses. The savings moved by at most 0.02 bps: timing from 0.47, 0.34 and 0.52 to 0.46,
+- **One correction afterwards.** A later review of the code found defects in the simulated
+  exchange, mainly that size displayed at the best price could be used again at every update. The holdout was computed again with the corrected engine and the same model, parameters
+  and hypotheses. These savings moved by at most 0.02 bps: timing from 0.47, 0.34 and 0.52 to 0.46,
   0.33 and 0.50, resting at base fees from 1.92, 1.84 and 2.15 to 1.91, 1.83 and 2.15. The first
   results are in commit `75d0db2`.
 - **One day, one number.** Forecasts one second apart overlap and are not independent
