@@ -76,6 +76,18 @@ def cmd_panel(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_factors(args: argparse.Namespace) -> int:
+    from orpflow.factors.suite import evaluate
+
+    out = RESULTS / f"factors_{args.split}.json"
+    if args.split == "holdout" and out.exists() and not args.again:
+        print(f"{out} exists. The holdout is meant to be used once; pass --again to repeat it.")
+        return 1
+    out.write_text(json.dumps(evaluate(args.split)) + "\n")
+    print(f"wrote {out}")
+    return 0
+
+
 def cmd_report(_: argparse.Namespace) -> int:
     from orpflow.studies.report import write
 
@@ -102,6 +114,10 @@ def main(argv: list[str] | None = None) -> int:
     q.add_argument("--last-month", default="2026-11", help="YYYY-MM")
     q.add_argument("--workers", type=int, default=3)
     q.set_defaults(run=cmd_panel)
+    q = sub.add_parser("factors", help="run the factor study on one split")
+    q.add_argument("--split", choices=("dev", "holdout"), default="dev")
+    q.add_argument("--again", action="store_true", help="overwrite an existing holdout result")
+    q.set_defaults(run=cmd_factors)
     q = sub.add_parser("report", help="refresh the tables and figures in the documentation")
     q.set_defaults(run=cmd_report)
     args = p.parse_args(argv)

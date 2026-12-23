@@ -18,10 +18,10 @@ from orpflow.factors.market import Market
 class Costs:
     """What it takes to trade, in basis points of the dollars traded."""
 
-    half_spread: np.ndarray  # [day, contract], as known at the end of the day
-    impact: Callable[[int, np.ndarray], np.ndarray]  # (day, dollars) -> bps
-    fee: float = 5.0  # taker, lowest tier
-    participation: float = 0.1  # largest share of the execution hour's volume
+    half_spread: np.ndarray  # [day of the trade, contract]
+    impact: Callable[[int, np.ndarray], np.ndarray]  # (day of the trade, dollars) -> bps
+    fee: float
+    participation: float  # largest share of the execution hour's volume
 
 
 @dataclass(frozen=True)
@@ -43,9 +43,10 @@ class Book:
     def net(self) -> np.ndarray:
         return self.price + self.funding - self.fees - self.spread - self.impact
 
-    def since(self, day: np.datetime64) -> Book:
-        keep = self.days >= day
-        return Book(**{f.name: getattr(self, f.name)[keep] for f in fields(self)})
+    def scaled(self, share: float) -> Book:
+        """The same book as part of a larger capital."""
+        parts = {f.name: getattr(self, f.name) * share for f in fields(self) if f.name != "days"}
+        return Book(days=self.days, **parts)
 
 
 def simulate(
@@ -75,9 +76,9 @@ def simulate(
         size = np.abs(trade)
         out["fees"][d] = costs.fee * 1e-4 * size.sum()
         open_market = np.where(m.alive[d], size, 0.0)
-        half_spread = np.where(open_market > 0, costs.half_spread[d - 1], 0.0)
+        half_spread = np.where(open_market > 0, costs.half_spread[d], 0.0)
         out["spread"][d] = 1e-4 * half_spread @ open_market
-        out["impact"][d] = 1e-4 * costs.impact(d - 1, open_market) @ open_market
+        out["impact"][d] = 1e-4 * costs.impact(d, open_market) @ open_market
         out["turnover"][d] = size.sum()
         after = held + trade
         coins = np.divide(after, px[d], out=np.zeros(n), where=px[d] > 0)

@@ -5,7 +5,8 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from orpflow.factors import panel
+from orpflow.factors import panel, signals, trend
+from orpflow.factors.costs import trading_costs
 from orpflow.factors.market import Market, rolling, universe
 from orpflow.factors.portfolio import betas, neutral, scores, smooth, to_risk
 from orpflow.factors.premia import combine, factor_returns, walk_forward
@@ -33,8 +34,9 @@ def make_market(px, alive=None, px_volume=1e9, carry_cost=0.0, **fields) -> Mark
     )
 
 
-def flat_costs(m: Market, half_spread=0.0, impact=0.0, **kw) -> Costs:
-    return Costs(np.full(m.px.shape, half_spread), lambda d, usd: np.full(usd.shape, impact), **kw)
+def flat_costs(m: Market, half_spread=0.0, impact=0.0, fee=0.0, participation=0.1) -> Costs:
+    spread = np.full(m.px.shape, half_spread)
+    return Costs(spread, lambda d, usd: np.full(usd.shape, impact), fee, participation)
 
 
 def test_a_signal_is_traded_one_day_later_and_pays_every_cost():
@@ -78,7 +80,7 @@ def test_orders_are_limited_to_a_share_of_the_volume_and_wait_when_nobody_trades
 
 def test_a_trade_without_a_known_cost_is_refused():
     m = make_market([[10.0]] * 3)
-    costs = Costs(np.full((3, 1), np.nan), lambda d, usd: np.zeros_like(usd))
+    costs = replace(flat_costs(m), half_spread=np.full((3, 1), np.nan))
     with pytest.raises(ValueError, match="known cost"):
         simulate(m, np.ones((3, 1)), costs)
 
@@ -283,3 +285,107 @@ def test_small_deviations_are_left_alone_inside_the_band():
     m = make_market([[100.0], [100.0], [110.0], [130.0]])
     b = simulate(m, np.full((4, 1), 1.0), flat_costs(m, fee=0.0), capital=1000.0, band=0.25)
     assert b.turnover == pytest.approx([0, 1.0, 0, 0.3])
+
+
+def test_signals_match_their_definitions_on_one_contract():
+    rng = np.random.default_rng(8)
+    close = 100 * np.exp(np.cumsum(rng.normal(0, 0.04, (60, 12)), axis=0))
+    high, low = close * 1.02, close * 0.97
+    buy = rng.uniform(4e7, 6e7, close.shape)
+    m = make_market(
+        close, high=high, low=low, taker_buy=buy, funding=rng.normal(0, 1e-4, close.shape)
+    )
+    r, d, j = close[1:] / close[:-1] - 1, 50, 3
+    last = lambda x, n: x[d - n + 1 : d + 1, j]  # noqa: E731
+    assert signals.momentum(m)[d, j] == pytest.approx(close[d, j] / close[d - 21, j] - 1)
+    assert signals.near_high(m)[d, j] == pytest.approx(np.log(close[d, j] / last(high, 28).max()))
+    assert signals.carry(m)[d, j] == pytest.approx(-last(m.funding, 7).sum())
+    assert signals.low_volatility(m)[d, j] == pytest.approx(-last(m.rv, 28).mean())
+    assert signals.low_max(m)[d, j] == pytest.approx(-r[d - 7 : d, j].max())
+    lo, hi = last(low, 14).min(), last(high, 14).max()
+    assert signals.stochastic(m)[d, j] == pytest.approx((close[d, j] - lo) / (hi - lo))
+    typical = (high + low + close) / 3
+    mean = last(typical, 20).mean()
+    mad = np.abs(last(typical, 20) - mean).mean()
+    assert signals.channel_index(m)[d, j] == pytest.approx((typical[d, j] - mean) / (0.015 * mad))
+    week = r[d - 14 : d, j]
+    strength = np.maximum(week, 0).sum() / np.abs(week).sum()
+    assert signals.relative_strength(m)[d, j] == pytest.approx(strength)
+    ratio = last(buy, 7).sum() / (1e8 - last(buy, 7)).sum()
+    usual = np.std(np.log(last(buy, 30) / (1e8 - last(buy, 30))), ddof=1)
+    assert signals.taker_flow(m)[d, j] == pytest.approx(np.log(ratio) / usual)
+
+
+def test_signals_do_not_change_when_the_future_does():
+    rng = np.random.default_rng(9)
+    close = 100 * np.exp(np.cumsum(rng.normal(0, 0.04, (90, 12)), axis=0))
+    volume = rng.uniform(5e7, 2e8, close.shape)
+    other = {k: np.array(v) for k, v in {"close": close, "volume": volume}.items()}
+    other["close"][70:] *= rng.uniform(0.5, 2, (20, 12))
+    other["volume"][70:] *= rng.uniform(0.5, 2, (20, 12))
+    member = np.ones(close.shape, bool)
+
+    def all_of(c, v):
+        m = make_market(c, high=c * 1.01, low=c * 0.99, volume=v, taker_buy=v * 0.4)
+        one = (signals.momentum, signals.near_high, signals.carry, signals.low_volatility)
+        out = [f(m) for f in (*one, signals.low_max, signals.taker_flow)]
+        return [*out, signals.technical(m, member), signals.quiet_reversal(m, member)]
+
+    for a, b in zip(
+        all_of(close, volume), all_of(**{"c": other["close"], "v": other["volume"]}), strict=True
+    ):
+        assert np.array_equal(a[:70], b[:70], equal_nan=True)
+
+
+def test_the_market_is_held_only_after_months_in_the_top_third_of_the_past():
+    days = 400
+    r = np.where(np.arange(days) < 300, 0.0, 0.01)[:, None]
+    r[:300, 0] += np.random.default_rng(6).normal(0, 0.01, 300)
+    m = make_market(100 * np.cumprod(1 + r, axis=0))
+    market = trend.basket(m, np.ones(m.px.shape, bool))
+    assert market[28].sum() == 0 and market[29].sum() == 1
+    w = trend.market_trend(m, market, least=180)
+    first = 30 + 27 + 179  # thirty days of volume, then a month, then 180 months to compare with
+    assert not w[:first].any()
+    assert (w[330:] == market[330:]).all()  # rising 1% a day beats the noise before
+    falling = make_market(100 * np.cumprod(1 - np.abs(r), axis=0))
+    assert not trend.market_trend(falling, market, least=180)[335:360].any()
+
+
+def test_own_trend_takes_the_sign_of_the_month_at_equal_risk():
+    steps = np.array([0.01, -0.01, 0.02] + [0.0] * 3)
+    m = make_market(100 * np.cumprod(np.ones((60, 6)) * (1 + steps), axis=0))
+    vol = np.broadcast_to([0.5, 1.0, 2.0, 1.0, 1.0, 1.0], m.px.shape)
+    w = trend.own_trend(m, np.ones(m.px.shape, bool), vol, size=6)
+    assert w[-1] == pytest.approx(np.array([2.0, -1.0, 0.5, 0, 0, 0]) / 6)
+    assert not w[27].any()
+
+
+def test_costs_follow_the_calibrated_formula_and_scale():
+    m = make_market(
+        np.full((40, 2), 50.0), rv=np.full((40, 2), 0.05**2), volume=np.full((40, 2), 1e8)
+    )
+    m = replace(m, days=np.datetime64("2023-06-01") + np.arange(40).astype("timedelta64[D]"))
+    c = trading_costs(m, fee=5.0)
+    # Half a tick is 1 bp here, and the rest is exp(-1.7645) at 100M a day and 5% volatility.
+    assert c.half_spread[35] == pytest.approx(1.15 * (1.0 + np.exp(-1.7645)))
+    assert c.impact(35, np.array([1e4, 0.0])) == pytest.approx([0.5 * 0.05 * 1e-2 * 1e4, 0])
+    twice = trading_costs(m, fee=5.0, scale=2.0)
+    assert twice.fee == 10 and twice.half_spread[35] == pytest.approx(2 * c.half_spread[35])
+    early = trading_costs(replace(m, days=m.days - np.timedelta64(730, "D")), fee=5.0)
+    assert early.half_spread[35] == pytest.approx(2.5 * c.half_spread[35])
+    # A day four times as volatile as usual: wider by its volatility and by sqrt(4 / 2).
+    rv = m.rv.copy()
+    rv[35] = 0.2**2
+    wild = trading_costs(replace(m, rv=rv), fee=5.0)
+    expected = 1.15 * (1.0 + np.exp(-1.7645) * 4**0.6916) * np.sqrt(2)
+    assert wild.half_spread[35] == pytest.approx(expected)
+    assert wild.half_spread[34] == pytest.approx(c.half_spread[34])
+
+
+def test_a_scaled_book_keeps_its_days_and_scales_every_result():
+    m = make_market([[100.0], [100.0], [110.0]])
+    b = simulate(m, np.ones((3, 1)), flat_costs(m, fee=5.0), capital=1000.0)
+    third = b.scaled(1 / 3)
+    assert third.net == pytest.approx(b.net / 3) and (third.days == b.days).all()
+    assert third.holdings == pytest.approx(b.holdings / 3)
