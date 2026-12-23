@@ -7,6 +7,7 @@ because signals need history, and reports only the days of the holdout.
 from __future__ import annotations
 
 from collections.abc import Callable
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from functools import cached_property
@@ -297,6 +298,7 @@ VARIANTS: dict[str, dict] = {
     "200 contracts": {"size": 200},
 }
 VARIED = ("blend/boosted", "model/boosted")
+WORKERS = 3  # next to the process that runs everything else
 
 
 def period(split: str) -> tuple[date, date]:
@@ -322,16 +324,26 @@ def summary(r: Result, days: np.ndarray, first: date) -> dict:
         "yearly": {p: round(float(r.part(p)[keep].mean()) * YEAR, 4) for p in parts},
         "gross_exposure": round(float(r.part("gross")[keep].mean()), 3),
         "net_exposure": round(float(r.part("net_exposure")[keep].mean()), 3),
-        "bills": round(float(bill_yield(days[keep]).mean()), 5),
     }
     return out
 
 
 def _in_short(r: Result, days: np.ndarray, first: date) -> dict:
-    x = r.net[max(r.first, int(np.searchsorted(days, np.datetime64(first, "D")))) :]
+    """Yearly return above Treasury bills with its interval, and the Sharpe ratio."""
+    start = max(r.first, int(np.searchsorted(days, np.datetime64(first, "D"))))
+    x = (r.net - bill_yield(days) / YEAR)[start:]
     t = stats.mean_test(x)
-    yearly = {k: round(v * YEAR, 4) for k, v in (("net", t.mean), ("lo", t.lo), ("hi", t.hi))}
+    yearly = {k: round(v * YEAR, 4) for k, v in (("mean", t.mean), ("lo", t.lo), ("hi", t.hi))}
     return yearly | {"sharpe": round(stats.sharpe(x), 3)}
+
+
+def _vary(study: Study, first: date) -> dict[str, dict]:
+    return {n: _in_short(STRATEGIES[n](study), study.m.days, first) for n in VARIED}
+
+
+def _bills_by_month(days: np.ndarray) -> dict[str, float]:
+    month, value = days.astype("datetime64[M]"), bill_yield(days)
+    return {str(k): round(float(value[month == k].mean()), 5) for k in np.unique(month)}
 
 
 def evaluate(split: str) -> dict:
@@ -339,14 +351,16 @@ def evaluate(split: str) -> dict:
     study = Study(last)
     days = study.m.days
     out = {"split": split, "first": str(first), "last": str(last)}
-    out["strategies"] = {n: summary(run(study), days, first) for n, run in STRATEGIES.items()}
-    out["slopes"] = _slopes(study, first)
-    out["variants"] = {n: {} for n in VARIED}
-    for label, changes in VARIANTS.items():
-        varied = study.varied(**changes)
-        for name in VARIED:
-            result = STRATEGIES[name](varied)
-            out["variants"][name][label] = _in_short(result, days, first)
+    out["bills"] = _bills_by_month(days[days >= np.datetime64(first, "D")])
+    # Another universe or hour means another model: those are fitted in their own processes.
+    apart = {k: v for k, v in VARIANTS.items() if {"size", "exec_hour"} & set(v)}
+    with ProcessPoolExecutor(WORKERS) as pool:
+        running = {k: pool.submit(_vary, study.varied(**v), first) for k, v in apart.items()}
+        out["strategies"] = {n: summary(run(study), days, first) for n, run in STRATEGIES.items()}
+        out["slopes"] = _slopes(study, first)
+        found = {k: _vary(study.varied(**v), first) for k, v in VARIANTS.items() if k not in apart}
+        found |= {k: f.result() for k, f in running.items()}
+    out["variants"] = {n: {k: found[k][n] for k in VARIANTS} for n in VARIED}
     return out
 
 

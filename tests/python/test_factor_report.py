@@ -22,7 +22,9 @@ def results(mean_dev=5.0, mean_holdout=5.0, seed=0) -> report.FactorResults:
             )
             strategies[name] = {"first": first, "net_bps": x.tolist(), "yearly": yearly}
         variants = {n: {v: {"sharpe": 1.0} for v in VARIANTS} for n in VARIED}
-        return {"first": first, "strategies": strategies, "variants": variants}
+        months = np.arange(np.datetime64(first[:7]), np.datetime64("2027-01"))
+        bills = {str(m): 0.04 for m in months}
+        return {"first": first, "bills": bills, "strategies": strategies, "variants": variants}
 
     dev = split("2021-07-01", 1096, mean_dev)
     return report.FactorResults(dev, split("2024-07-01", 883, mean_holdout))
@@ -40,12 +42,18 @@ def decided(mean_dev, mean_holdout) -> list[dict]:
 
 
 def test_only_a_strategy_that_repeats_itself_in_the_holdout_is_promoted():
-    # A mean of 10 against 50 of noise is a Sharpe ratio of 3.8.
-    assert np.mean([g["promoted"] for g in decided(10, 10)]) > 0.8
-    failed = decided(10, 0)
+    # A mean of 13 against 50 of noise is a Sharpe ratio of 4.5 above the bills.
+    assert np.mean([g["promoted"] for g in decided(13, 13)]) > 0.8
+    failed = decided(13, 0)
     assert np.mean([g["deflated"] > 0.95 for g in failed]) > 0.8
     assert np.mean([g["promoted"] for g in failed]) < 0.2
     assert not any(g["promoted"] for g in decided(0, 0))
+
+
+def test_the_yield_of_treasury_bills_is_subtracted():
+    r = results()
+    net, excess = r.net("holdout", "blend/boosted")[1], r.excess("holdout", "blend/boosted")
+    assert net - excess == pytest.approx(np.full(len(net), 0.04 / 365))
 
 
 def test_drawdown_is_the_largest_fall_from_a_peak():

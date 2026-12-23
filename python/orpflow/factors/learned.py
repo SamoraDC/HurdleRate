@@ -101,8 +101,10 @@ def target(
 def predict(x: np.ndarray, y: np.ndarray, member: np.ndarray, days: np.ndarray) -> np.ndarray:
     """Forecasts of ``y`` from [day, contract, feature] ``x``, each from a fit on the past."""
     cfg = load_toml("factors.toml")["learned"]
+    # One thread each, because the study fits several models at once. The forecasts are the
+    # same with any number of threads.
     fixed = {"objective": "regression", "deterministic": True, "force_row_wise": True}
-    params = cfg["trees"] | fixed | {"verbose": -1}
+    params = cfg["trees"] | fixed | {"verbose": -1, "num_threads": 1}
     x = np.nan_to_num(x)
     out = np.full(y.shape, np.nan)
     begin, start = (

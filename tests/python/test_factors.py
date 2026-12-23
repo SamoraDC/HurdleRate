@@ -149,6 +149,16 @@ def test_rolling_statistics_match_numpy_with_gaps():
     assert np.isnan(rolling(x, 7, "std")[5]).all()
 
 
+def test_equal_windows_give_exactly_equal_statistics_whatever_came_before():
+    rng = np.random.default_rng(7)
+    x = rng.normal(0, 1e-3, (60, 40))
+    x[-7:] = 3e-4  # the same funding for every contract in the last week
+    for days, how in ((1, "mean"), (7, "sum"), (7, "mean"), (5, "std")):
+        assert len(np.unique(rolling(x, days, how)[-1])) == 1
+    member = np.ones((60, 40), bool)
+    assert (scores(rolling(x, 7, "sum"), member)[-1] == 0).all()
+
+
 def test_the_universe_ranks_by_past_volume_and_needs_history_and_known_funding():
     px = np.full((40, 4), 10.0)
     px[:20, 3] = np.nan  # listed later

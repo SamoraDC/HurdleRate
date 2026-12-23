@@ -240,3 +240,80 @@ policy, and no interval over days can be given. The live service collects the re
    Overfitting.* Journal of Computational Finance 20(4).
 4. W. K. Newey, K. D. West (1987). *A Simple, Positive Semi-definite, Heteroskedasticity and
    Autocorrelation Consistent Covariance Matrix.* Econometrica 55(3).
+
+---
+
+# Second study: factors, held for days
+
+**Question.** The strategies above trade for seconds, and fees take more than the forecast is
+worth. A position held for a week pays the same fees once a week. Does any of the usual slower
+ideas make money after all costs: factor models, momentum and trend, mean reversion,
+fundamentals, the carry trade?
+
+## Data and rules
+
+Every perpetual against USDT that Binance has listed since 2020, from the same archive: hourly
+bars, every funding payment, and the matching spot pairs. Delisted contracts are included up to
+their last trade, or LUNA and FTT would be missing. Shares, commodities, stablecoins and indices
+are left out.
+
+| | |
+|---|---|
+| Universe | Each day the 100 most traded contracts of the last 30 days, with 30 days of history and at least 5 million dollars a day |
+| Timing | A signal uses prices up to 00:00 UTC. Orders fill at the average price of the hour from 01:00 to 02:00 |
+| Long and short books | Equal dollars and no market exposure, smaller positions in more volatile coins, a seventh renewed each day, scaled to 15% volatility a year |
+| Costs | Taker fee of 5 bps (10 on spot), half the spread, price impact, and funding as it was paid. A contract that ends is closed at its last price |
+| Capital | One million dollars, constant. Sharpe ratios are above Treasury bills |
+
+Spread and impact depend on the contract and the day. They were calibrated on 322 days of
+quotes from 2023 and 2024 and on live order books, and carry a surcharge for the years before
+2023, for which there are no books (`config/factors.toml`).
+
+Development ends on 30 June 2024. The holdout is July 2024 to November 2026.
+
+## What was tested
+
+Definitions and signs come from published work whose data end before the holdout.
+
+| Idea | Expected to earn more | Source |
+|---|---|---|
+| Momentum | Coins that rose over three weeks | [5] |
+| | Coins close to their four-week high | [6] |
+| | Coins with strong technical indicators | [7] |
+| Carry | Coins whose funding is low | [8] |
+| Low risk | Coins with calm hourly returns; without an extreme day | [9], [10] |
+| Order flow | Coins that takers bought more than usual this week | [11] |
+| Fundamentals | High fees for the market value; growing fees; few new coins | [12] |
+| Mean reversion | The losers of the week; of the day, if volume was quiet | [13] |
+| Trend | Each coin long after rising and short after falling; the market or cash | [14], [15] |
+| Carry trade | Owning the coin and selling its perpetual while funding is high | [16] |
+
+Three ways of combining the seven price factors: their plain average; a linear model that
+estimates each day what every factor has earned so far; and boosted trees that forecast the next
+week from the ranks of 38 quantities, among them all of the above. The trees are fitted again
+every quarter on the past only.
+
+## What was decided before the holdout
+
+- The plain factors, both trend rules, the carry trades and a first blend were committed before
+  any of them was run (`c900014`).
+- The boosted trees, the trend over four horizons and the fundamentals came later, after about
+  130 configurations on development data. The **primary** strategy was then named: a third of the
+  capital each in the boosted trees, the trend over four horizons, and the carry trade in ten
+  coins. It uses nothing but Binance data.
+- That choice was made knowing the development results. The blend registered first has a Sharpe
+  ratio below 1 over the same three years. So only the holdout says whether the primary is real.
+- The promotion rule is the one of the first study, now applied to the return above Treasury
+  bills. The primary misses two of its three conditions before the holdout is opened. Its
+  development result does not beat 130 tries by a wide enough margin (DSR 0.70, 0.95 needed),
+  and the best strategy of one half of the days is too often a poor one in the other half (PBO
+  0.40, at most 0.20 allowed). So the rule cannot promote it, whatever the holdout shows. The
+  holdout is still worth opening, because it measures what is left of the profit today.
+- Two checks were made first. A second implementation, written from the description alone by
+  someone who had not seen the code, gives the same results: the daily returns of trend, order
+  flow, trees and carry trade correlate 1.00, 1.00, 0.98 and 0.92 with ours. It also found that
+  rounding noise ranked coins with the same funding apart, which was corrected. An audit looked
+  for information from the future and for errors in prices, costs and accounting, and found none.
+  Both were done by AI agents, not by outside experts.
+- Average funding of BTC, ETH and DOGE in the holdout years was seen while checking the data. The
+  carry trade is therefore not a blind test.

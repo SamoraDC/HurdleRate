@@ -1,4 +1,9 @@
-"""Tables and figures of the factor study, made from its two result files."""
+"""Tables and figures of the factor study, made from its two result files.
+
+``Net`` means after fees, spread, impact and funding. Sharpe ratios, intervals and the promotion
+rule use the return above Treasury bills on the whole capital, because that is what the money
+would earn without any strategy.
+"""
 
 from __future__ import annotations
 
@@ -66,6 +71,12 @@ class FactorResults:
         x = np.array(s["net_bps"]) / 1e4
         return np.datetime64(s["first"]) + np.arange(len(x)).astype("timedelta64[D]"), x
 
+    def excess(self, split: str, strategy: str) -> np.ndarray:
+        """Daily net returns above Treasury bills."""
+        days, x = self.net(split, strategy)
+        bills = self.split(split)["bills"]
+        return x - np.array([bills[str(m)] for m in days.astype("datetime64[M]")]) / YEAR
+
 
 def load() -> FactorResults | None:
     """Both splits, or nothing while the holdout has not been opened."""
@@ -79,7 +90,7 @@ def _percent(x: float, digits: int = 1) -> str:
     return f"{100 * x:+.{digits}f}%"
 
 
-def _yearly(x: np.ndarray) -> str:
+def _interval(x: np.ndarray) -> str:
     t = stats.mean_test(x)
     return f"{_percent(t.mean * YEAR)} [{100 * t.lo * YEAR:+.0f}, {100 * t.hi * YEAR:+.0f}]"
 
@@ -91,34 +102,36 @@ def drawdown(x: np.ndarray) -> float:
 
 
 def strategy_rows(r: FactorResults) -> tuple[list[str], list[list[str]]]:
-    header = ["", "dev, a year", "Sharpe", "holdout, a year [95%]", "Sharpe", "worst fall"]
+    header = ["", "dev, net", "Sharpe", "holdout, net", "above bills [95%]", "Sharpe", "worst fall"]
     rows = []
     for title, prefixes in GROUPS.items():
-        rows.append([f"*{title}*", "", "", "", "", ""])
+        rows.append([f"*{title}*", *[""] * (len(header) - 1)])
         for name, label in NAMES.items():
             if not name.startswith(prefixes) or name not in r.dev["strategies"]:
                 continue
-            dev, holdout = (r.net(s, name)[1] for s in SPLITS)
-            cells = [_percent(dev.mean() * YEAR), f"{stats.sharpe(dev):.2f}"]
-            cells += [_yearly(holdout), f"{stats.sharpe(holdout):.2f}"]
-            rows.append([label, *cells, _percent(-drawdown(holdout))])
+            cells = []
+            for split in SPLITS:
+                net, excess = r.net(split, name)[1], r.excess(split, name)
+                cells.append(_percent(net.mean() * YEAR))
+                cells += [_interval(excess)] if split == "holdout" else []
+                cells.append(f"{stats.sharpe(excess):.2f}")
+            rows.append([label, *cells, _percent(-drawdown(net))])
     return header, rows
 
 
 def gate(r: FactorResults, name: str) -> dict:
     """The promotion rule of the first study, for a strategy that was named in advance."""
     cfg = load_toml("factors.toml")["evaluation"]
-    dev, holdout = (r.net(s, name) for s in SPLITS)
+    dev, holdout = (r.excess(s, name) for s in SPLITS)
     others = [n for n in r.dev["strategies"] if not n.startswith("benchmark/")]
     first = max(r.net("dev", n)[0][0] for n in others)
-    table = np.column_stack([x[d >= first] for d, x in (r.net("dev", n) for n in others)])
-    t = stats.mean_test(holdout[1])
+    table = np.column_stack([r.excess("dev", n)[r.net("dev", n)[0] >= first] for n in others])
+    t = stats.mean_test(holdout)
     out = {
-        "sharpe": stats.sharpe(dev[1]),
-        "deflated": stats.deflated_sharpe(dev[1], cfg["configurations_tried"]),
+        "sharpe": stats.sharpe(dev),
+        "deflated": stats.deflated_sharpe(dev, cfg["configurations_tried"]),
         "overfitting": stats.backtest_overfitting(table),
         "holdout": t,
-        "holdout_sharpe": stats.sharpe(holdout[1]),
     }
     limits = (
         out["deflated"] >= cfg["min_deflated_sharpe"],
@@ -128,13 +141,13 @@ def gate(r: FactorResults, name: str) -> dict:
 
 
 def gate_rows(r: FactorResults) -> tuple[list[str], list[list[str]]]:
-    header = ["", "Sharpe, dev", "DSR", "PBO", "holdout, a year [95%]", "verdict"]
+    header = ["", "Sharpe, dev", "DSR", "PBO", "holdout above bills [95%]", "verdict"]
     rows = []
     for name in load_toml("factors.toml")["evaluation"]["candidates"]:
         g = gate(r, name)
         numbers = [f"{g['sharpe']:.2f}", f"{g['deflated']:.2f}", f"{g['overfitting']:.2f}"]
         verdict = "promoted" if g["promoted"] else "rejected"
-        rows.append([NAMES[name], *numbers, _yearly(r.net("holdout", name)[1]), verdict])
+        rows.append([NAMES[name], *numbers, _interval(r.excess("holdout", name)), verdict])
     return header, rows
 
 

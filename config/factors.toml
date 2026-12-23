@@ -45,9 +45,9 @@ capital = 1e6              # dollars
 exec_hour = 1              # the signal is complete at 00:00 UTC, orders fill from 01:00 to 02:00
 
 [evaluation]
-# The strategy whose holdout result decides, named before the holdout was opened. The others are
-# reported, but a good result among them is only a lead for the next study.
-primary = "blend/boosted"
+# The first is the strategy whose holdout result decides, named before the holdout was opened. A
+# good result among the others is only a lead for the next study. Returns are counted above
+# Treasury bills on the whole capital.
 candidates = ["blend/boosted", "model/boosted", "blend/with fundamentals", "fundamental/composite"]
 configurations_tried = 130 # everything that was run on development data, variants included
 min_deflated_sharpe = 0.95
@@ -76,8 +76,10 @@ spot_fee_bps = 10.0
 participation = 0.1        # largest share of the hour's volume that an order may take
 volatility_clip = [0.01, 0.6]
 # Average price paid by an order worked over an hour: impact * daily volatility *
-# sqrt(order / daily volume). On live books 0.5 covers the cost of an order cut into twelve
-# slices for every contract, and for four in five even when it is taken at once.
+# sqrt(order / daily volume). Orders of this study are mostly below 10,000 dollars. On live books
+# of the 44 contracts that trade 3 million or more a day, half-spread plus 0.5 covers the cost of
+# such an order for all of them when it is cut into twelve slices, and for four in five when it
+# is taken at once. Larger orders need more: 1.0 for the same coverage at 250,000 dollars.
 impact = 0.5
 
 [costs.spread]             # safety * (half a tick + exp(level + volume * ln(dollars / 1e8)

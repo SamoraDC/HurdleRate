@@ -116,9 +116,13 @@ def rolling(x: np.ndarray, days: int, how: str, least: int | None = None) -> np.
     ok = np.isfinite(x)
 
     def total(v: np.ndarray) -> np.ndarray:
-        c = np.cumsum(v, axis=0, dtype=float)
-        c[days:] = c[days:] - c[:-days]
-        return c
+        # Added up window by window. The difference of two cumulative sums would be faster, but
+        # its rounding depends on the past, and equal windows must give equal results: a third
+        # of all contracts have exactly the same funding on a typical day.
+        out = np.zeros(x.shape)
+        for k in range(min(days, len(x))):
+            out[k:] += v[: len(x) - k]
+        return out
 
     n = total(ok)
     if how in ("sum", "mean", "std"):
