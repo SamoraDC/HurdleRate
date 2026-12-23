@@ -51,3 +51,14 @@ def test_documents_show_the_committed_results(path):
     assert names and set(names) <= set(report.TABLES)
     assert text.count("<!-- /RESULT -->") == len(names)
     assert report.fill(text, report.load()) == text, "run `orpflow report`"
+
+
+def test_figures_can_be_drawn(tmp_path):
+    import matplotlib
+
+    matplotlib.use("svg")
+    r = report.load()
+    for draw in (report.signal_figure, report.execution_figure):
+        path = tmp_path / f"{draw.__name__}.svg"
+        draw(r, path)
+        assert path.read_text().rstrip().endswith("</svg>")
