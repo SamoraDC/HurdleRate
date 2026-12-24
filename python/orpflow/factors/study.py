@@ -32,6 +32,13 @@ class Setup:
     equal_risk: bool = True  # smaller positions in more volatile coins
     delay_days: int = 0  # how much later than planned the positions of a book are taken
     whole_orders: bool = False  # no order below the exchange's minimum
+    # Mistakes made on purpose, to see what they are worth.
+    survivors: bool = False  # only contracts that still trade on the last day
+    everything: bool = False  # shares, commodities and currencies as well
+    history_days: int = 0  # that a contract needs, beyond the usual thirty
+
+
+ANOTHER_UNIVERSE = {"size", "exec_hour", "survivors", "everything", "history_days"}
 
 
 @dataclass(frozen=True)
@@ -44,14 +51,14 @@ class Study:
     def varied(self, **changes) -> Study:
         """The same study with another setup. What the change does not touch is kept."""
         other = Study(self.last, replace(self.setup, **changes))
-        if not {"size", "exec_hour"} & set(changes):
+        if not ANOTHER_UNIVERSE & set(changes):
             redo = ("last", "setup", "costs")
             other.__dict__.update({k: v for k, v in self.__dict__.items() if k not in redo})
         return other
 
     @cached_property
     def m(self) -> Market:
-        exclude = frozenset(CONFIG["universe"]["exclude"])
+        exclude = frozenset(() if self.setup.everything else CONFIG["universe"]["exclude"])
         first = date.fromisoformat(CONFIG["sample"]["first"])
         return load(self.last, exclude, self.setup.exec_hour, first)
 
@@ -64,7 +71,11 @@ class Study:
 
     @cached_property
     def member(self) -> np.ndarray:
-        return universe(self.m, self.setup.size, CONFIG["universe"]["min_daily_volume"])
+        s, floor = self.setup, CONFIG["universe"]["min_daily_volume"]
+        allowed = np.nan_to_num(self.m.listed) >= s.history_days
+        if s.survivors:
+            allowed = allowed & self.m.alive[-1]
+        return universe(self.m, s.size, floor, allowed=allowed)
 
     @cached_property
     def vol(self) -> np.ndarray:

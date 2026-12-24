@@ -82,7 +82,7 @@ def probabilistic_sharpe(daily: np.ndarray, benchmark: float = 0.0) -> float:
     return float(norm.cdf((sr - sr0) * sqrt(n - 1) / sqrt(max(var, 1e-12))))
 
 
-def expected_max_sharpe(trials: int, days: int) -> float:
+def expected_max_sharpe(trials: float, days: int) -> float:
     """Best annualized Sharpe ratio among this many trials when all of them are worthless."""
     if trials < 2:
         return 0.0
@@ -91,7 +91,7 @@ def expected_max_sharpe(trials: int, days: int) -> float:
     return float(luck * ((1 - EULER_GAMMA) * a + EULER_GAMMA * b))
 
 
-def deflated_sharpe(daily: np.ndarray, trials: int) -> float:
+def deflated_sharpe(daily: np.ndarray, trials: float) -> float:
     """P(true Sharpe > what the best of all trials would show by luck alone).
 
     Bailey and Lopez de Prado (2014). ``trials`` counts every configuration that was tried,

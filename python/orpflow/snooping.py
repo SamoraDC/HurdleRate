@@ -15,10 +15,9 @@ from dataclasses import dataclass
 from itertools import combinations
 
 import numpy as np
-from scipy.cluster.hierarchy import fcluster, linkage
-from scipy.spatial.distance import squareform
+from scipy.optimize import brentq
 
-from orpflow.stats import DAYS_PER_YEAR
+from orpflow.stats import DAYS_PER_YEAR, expected_max_sharpe
 
 
 @dataclass(frozen=True)
@@ -91,15 +90,13 @@ def resampled(days: int, draws: int, block: float, rng: np.random.Generator) -> 
     return np.bincount(flat.ravel(), minlength=draws * days).reshape(draws, days)
 
 
-def stepdown(
+def luck(
     daily: np.ndarray, draws: int = 10_000, block: float = 20, seed: int = 0
 ) -> tuple[np.ndarray, np.ndarray]:
-    """One-sided p-values of every column's mean: alone, and corrected for all the columns.
+    """[draw, column] t-statistics that columns like these show by chance, and the real ones.
 
-    The corrected value of a column is the chance that the best of all columns would look at
-    least this good if none of them earned anything. Columns are compared by their t-statistics,
-    on days that are drawn together, so columns that say the same are not counted twice. A gap
-    in a column means that it did not exist yet.
+    Whole days are drawn, so columns that move together stay together. A gap in a column means
+    that it did not exist yet.
 
     Days that offset each other would make a mean look more certain than the same number of
     independent days. In samples of a few years that is mostly noise, so it is not believed:
@@ -116,45 +113,37 @@ def stepdown(
             means.append(w @ filled / (w @ there))
     noise = np.concatenate(means) - mean
     apart = np.nanstd(x, axis=0, ddof=1) / np.sqrt(there.sum(axis=0))
-    noise *= np.maximum(1, apart / np.nanstd(noise, axis=0))
-    error = np.nanstd(noise, axis=0)
-    t, luck = mean / error, np.nan_to_num(noise / error, nan=-np.inf)
-    count = len(luck) + 1
-    alone = ((luck >= t).sum(axis=0) + 1) / count
+    error = np.maximum(apart, np.nanstd(noise, axis=0))
+    return np.nan_to_num(noise / np.nanstd(noise, axis=0), nan=-np.inf), mean / error
+
+
+def stepdown(
+    daily: np.ndarray, draws: int = 10_000, block: float = 20, seed: int = 0
+) -> tuple[np.ndarray, np.ndarray]:
+    """One-sided p-values of every column's mean: alone, and corrected for all the columns.
+
+    The corrected value of a column is the chance that the best of all columns would look at
+    least this good if none of them earned anything. Columns that say the same are not counted
+    twice.
+    """
+    by_chance, t = luck(daily, draws, block, seed)
+    count = len(by_chance) + 1
+    alone = ((by_chance >= t).sum(axis=0) + 1) / count
     order = np.argsort(-t)
     # From the worst column up, so that each step has the maximum over itself and all worse ones.
-    rest = np.maximum.accumulate(luck[:, order][:, ::-1], axis=1)[:, ::-1]
+    rest = np.maximum.accumulate(by_chance[:, order][:, ::-1], axis=1)[:, ::-1]
     stepwise = ((rest >= t[order]).sum(axis=0) + 1) / count
     corrected = np.empty(len(t))
     corrected[order] = np.maximum.accumulate(stepwise)
     return alone, corrected
 
 
-def independent_trials(daily: np.ndarray, most: int | None = None) -> int:
-    """Number of groups that the columns fall into by how they move together.
+def independent_trials(daily: np.ndarray, draws: int = 4000) -> float:
+    """How many independent columns would look as good by chance as the best of these does."""
+    best = luck(daily, draws)[0].max(axis=1).mean()
 
-    Average-linkage clusters of the correlation distance. The number of groups is the one whose
-    members are most clearly closer to their own group than to the next one (the quality score
-    of Lopez de Prado and Lewis, 2019).
-    """
-    x = np.asarray(daily, float)
-    rho = np.ma.corrcoef(np.ma.masked_invalid(x), rowvar=False).filled(0.0)
-    distance = np.sqrt(np.clip((1 - rho) / 2, 0, 1))
-    distance = (distance + distance.T) / 2
-    np.fill_diagonal(distance, 0.0)
-    tree = linkage(squareform(distance, checks=False), "average")
-    k_best, best = 1, -np.inf
-    for k in range(2, min(most or len(rho) - 1, len(rho) - 1) + 1):
-        group = fcluster(tree, k, "maxclust")
-        member = (group[:, None] == np.unique(group)).astype(float)
-        size = member.sum(axis=0)
-        total = distance @ member
-        own = member.astype(bool)
-        inside = total[own] / np.maximum(size[own.argmax(axis=1)] - 1, 1)
-        other = np.where(own, np.inf, total / size).min(axis=1)
-        width = np.where(size[own.argmax(axis=1)] > 1, 1 - inside / np.maximum(other, 1e-12), 0.0)
-        width = np.where(inside > other, other / np.maximum(inside, 1e-12) - 1, width)
-        score = width.mean() / width.std() if width.std() > 0 else -np.inf
-        if score > best:
-            k_best, best = len(size), score
-    return k_best
+    def lead(count: float) -> float:
+        # A year and a day make the sampling error one, so this is a t-statistic.
+        return expected_max_sharpe(count, DAYS_PER_YEAR + 1) - best
+
+    return float(brentq(lead, 2, 1e6)) if lead(2) < 0 else 1.0

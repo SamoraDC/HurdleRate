@@ -89,6 +89,7 @@ class Verdict:
     whole: Selection  # and on all data
     sharpe: dict[str, float]  # by split
     deflated: float  # DSR on development data, against all trials
+    deflated_effective: float  # against as many independent trials as they amount to
     deflated_whole: float  # as if the holdout had been searched as well
     p_dev: float  # corrected for all trials
     p_holdout: float  # not corrected
@@ -97,6 +98,7 @@ class Verdict:
 
 def judge(r: FactorResults, s: Search) -> dict[str, Verdict]:
     corrected, strict = (stepdown(s.excess[s.rows(split)])[1] for split in ("dev", "all"))
+    effective = independent_trials(s.excess[s.rows("dev")])
     names, table = registered(r, "holdout")
     alone = stepdown(table)[0]
     out = {}
@@ -110,6 +112,7 @@ def judge(r: FactorResults, s: Search) -> dict[str, Verdict]:
             whole=selection(s.table("all", family)),
             sharpe={split: stats.sharpe(v) for split, v in x.items()},
             deflated=stats.deflated_sharpe(x["dev"], len(s.keys)),
+            deflated_effective=stats.deflated_sharpe(x["dev"], effective),
             deflated_whole=stats.deflated_sharpe(x["all"], len(s.keys)),
             p_dev=float(corrected[k]),
             p_holdout=float(alone[names.index(name)]),
@@ -123,7 +126,7 @@ class Whole:
     """The search as a whole."""
 
     trials: int
-    independent: int  # groups of trials that really differ
+    independent: float  # as many independent trials would look as good by chance
     dev: Selection
     whole: Selection
     persistence: float  # rank correlation of Sharpe ratios in development and holdout

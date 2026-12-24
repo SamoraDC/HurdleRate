@@ -169,15 +169,21 @@ def volume_rank(m: Market, days: int = 30) -> np.ndarray:
     return np.argsort(np.argsort(-typical, axis=1, kind="stable"), axis=1)
 
 
-def universe(m: Market, size: int, floor: float, days: int = 30) -> np.ndarray:
+def universe(
+    m: Market, size: int, floor: float, days: int = 30, allowed: np.ndarray | None = None
+) -> np.ndarray:
     """The most traded contracts at the end of each day, by median dollar volume.
 
     A contract needs ``days`` of history, ``floor`` dollars of median volume, and funding that
-    the archive knows (it lacks the first months of three contracts).
+    the archive knows (it lacks the first months of three contracts). ``allowed`` limits the
+    choice to some contracts.
     """
     typical = rolling(m.volume, days, "median")
     paid = rolling(np.nan_to_num(m.payments), 7, "sum") > 0
-    typical = np.where(m.alive & paid & (typical >= floor), typical, np.nan)
+    ready = m.alive & paid & (typical >= floor)
+    if allowed is not None:
+        ready &= allowed
+    typical = np.where(ready, typical, np.nan)
     rank = np.argsort(np.argsort(-np.nan_to_num(typical), axis=1, kind="stable"), axis=1)
     return np.isfinite(typical) & (rank < size)
 

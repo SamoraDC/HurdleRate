@@ -19,6 +19,7 @@ from orpflow.factors.report import NAMES, RESULTS, SPLITS, YEAR, FactorResults, 
 from orpflow.performance import figures, next_year
 
 FILE = RESULTS / "factors_evidence.json"
+BIAS = RESULTS / "factors_bias.json"
 JUDGED = (
     "blend/boosted",
     "model/boosted",
@@ -54,6 +55,7 @@ class Evidence:
 
     results: FactorResults
     checks: dict
+    bias: dict
 
     @cached_property
     def search(self) -> Search:
@@ -89,9 +91,9 @@ class Evidence:
 
 
 def load(results: FactorResults | None) -> Evidence | None:
-    if results is None or not FILE.exists() or not trials.TABLE.exists():
+    if results is None or not all(p.exists() for p in (FILE, BIAS, trials.TABLE)):
         return None
-    return Evidence(results, json.loads(FILE.read_text()))
+    return Evidence(results, *(json.loads(p.read_text()) for p in (FILE, BIAS)))
 
 
 def confidence_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
@@ -102,6 +104,7 @@ def confidence_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
         "picked one loses",
         "Sharpe, dev",
         "DSR",
+        "DSR, effective",
         "Sharpe, holdout",
         "p, dev",
         "p, holdout",
@@ -111,7 +114,8 @@ def confidence_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
     for name in SHORT:
         v = e.verdicts[name]
         cells = [str(v.trials), f"{v.dev.overfitting:.2f}", f"{v.dev.loss:.2f}"]
-        cells += [f"{v.sharpe['dev']:.2f}", f"{v.deflated:.2f}", f"{v.sharpe['holdout']:.2f}"]
+        cells += [f"{x:.2f}" for x in (v.sharpe["dev"], v.deflated, v.deflated_effective)]
+        cells += [f"{v.sharpe['holdout']:.2f}"]
         cells += [f"{p:.3f}" for p in (v.p_dev, v.p_holdout, v.p_whole)]
         rows.append([SHORT[name], *cells])
     return header, rows
@@ -121,7 +125,7 @@ def search_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
     w = e.whole
     return ["the whole search", ""], [
         ["Configurations", str(w.trials)],
-        ["Groups of them that really differ", str(w.independent)],
+        ["By chance as good as this many independent ones", f"{w.independent:.0f}"],
         ["PBO, development", f"{w.dev.overfitting:.2f}"],
         ["PBO, all six years", f"{w.whole.overfitting:.2f}"],
         ["The best of one half of the days loses on the other half", f"{w.whole.loss:.2f}"],
@@ -290,6 +294,38 @@ def attempt_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
     ]
 
 
+def fact_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
+    """How many of the contracts that were traded each year are gone today."""
+    f = e.bias["published"]["facts"]
+    years = f["by_year"]
+    header = ["on the first day of", *years]
+    return header, [
+        ["contracts in the universe", *(str(n) for n, _ in years.values())],
+        ["of them gone by November 2026", *(str(g) for _, g in years.values())],
+    ]
+
+
+def bias_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
+    """Net return a year in both periods, as published and with one mistake at a time."""
+    labels = {
+        "published": "as published",
+        "only contracts that still trade": "only survivors",
+        "shares and commodities as well": "shares and commodities as well",
+        "only contracts older than 180 days": "older than 180 days",
+    }
+
+    def cell(found: dict, key: str) -> str:
+        return " / ".join(_percent(found[s][key]) for s in SPLITS)
+
+    header = ["net a year, dev / holdout", *labels.values(), "10% lost on every contract that ends"]
+    rows = []
+    for name in e.bias["published"]["strategies"]:
+        found = {k: e.bias[k]["strategies"][name] for k in labels}
+        cells = [cell(v, "net") for v in found.values()]
+        rows.append([SHORT[name], *cells, cell(found["published"], "worse_end")])
+    return header, rows
+
+
 def delay_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
     found = e.checks["delays"]
     delays = list(next(iter(found.values())))
@@ -309,6 +345,8 @@ ROWS = {
     "factor_machines": machine_rows,
     "factor_attempts": attempt_rows,
     "factor_delays": delay_rows,
+    "factor_facts": fact_rows,
+    "factor_bias": bias_rows,
     "factor_accounts": account_rows,
     "factor_calendar": calendar_rows,
     "factor_outlook": outlook_rows,

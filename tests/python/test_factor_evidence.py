@@ -7,9 +7,19 @@ import numpy as np
 import pytest
 from test_factors import make_market
 
-from orpflow.factors import allocate, confidence, evidence, evidence_report, report, trials
+from orpflow.factors import (
+    allocate,
+    bias,
+    confidence,
+    evidence,
+    evidence_report,
+    report,
+    trials,
+)
+from orpflow.factors.market import universe
 from orpflow.factors.simulate import Costs, simulate
 from orpflow.factors.strategies import STRATEGIES
+from orpflow.factors.study import Result
 
 FREE = Costs(np.zeros((9, 2)), lambda day, dollars: np.zeros(2), 0.0, 1.0)
 
@@ -165,7 +175,12 @@ def made_up(monkeypatch):
         "accounts": accounts,
     }
     results = report.FactorResults(split(border), split(~border))
-    return evidence_report.Evidence(results, checks)
+    cell = {"net": 0.1, "sharpe": 1.0, "worse_end": 0.09}
+    found = {
+        "facts": {"by_year": {"2023": [100, 20], "2024": [100, 10]}},
+        "strategies": {n: {"dev": cell, "holdout": cell} for n in bias.TESTED},
+    }
+    return evidence_report.Evidence(results, checks, dict.fromkeys(bias.MISTAKES, found))
 
 
 def test_only_what_earns_something_is_believed(made_up):
@@ -187,3 +202,25 @@ def test_only_what_earns_something_is_believed(made_up):
 def test_tables_are_rectangular(rows, made_up):
     header, body = rows(made_up)
     assert body and all(len(row) == len(header) for row in body)
+
+
+def test_a_contract_that_ended_is_known_as_gone_and_its_end_can_be_made_worse():
+    px = np.full((9, 2), 50.0)
+    alive = np.ones((9, 2), bool)
+    alive[6:, 0] = False
+    m = make_market(px, alive=alive)
+    assert list(bias.ends(m.alive)) == [True, False] and bias.last_row(m.alive)[0] == 5
+    book = simulate(m, np.full((9, 2), 0.25), FREE, capital=1000)
+    extra = bias.worse_end(Result((book,)), m.alive, 0.1)
+    # A quarter of the capital was still in the contract on its last day.
+    assert np.flatnonzero(extra).tolist() == [6] and extra[6] == pytest.approx(-0.025)
+
+
+def test_hindsight_changes_who_can_be_chosen():
+    volume = np.broadcast_to([4e8, 3e8, 2e8, 1e8], (60, 4)).copy()
+    alive = np.ones((60, 4), bool)
+    alive[50:, 0] = False
+    m = make_market(np.full((60, 4), 10.0), alive=alive, volume=volume)
+    assert universe(m, 2, 5e6)[40].tolist() == [True, True, False, False]
+    chosen = universe(m, 2, 5e6, allowed=np.broadcast_to(m.alive[-1], alive.shape))
+    assert chosen[40].tolist() == [False, True, True, False]

@@ -82,11 +82,15 @@ def test_a_column_may_start_later():
     assert corrected[2] < 0.01 and np.isfinite(corrected).all()
 
 
-def test_groups_of_similar_columns_are_counted_as_one():
-    rng = np.random.default_rng(3)
-    drivers = rng.normal(size=(900, 8))
-    x = np.repeat(drivers, 12, axis=1) + 0.5 * rng.normal(size=(900, 96))
-    assert independent_trials(x) == 8
+def test_trials_that_say_the_same_count_as_one():
+    x = noise(900, 30, seed=3)
+    apart = independent_trials(x)
+    assert 22 < apart < 40
+    # Ten nearly equal versions of each trial add little, exact copies nothing.
+    versions = np.repeat(x, 10, axis=1) + 0.1 * noise(900, 300, seed=4)
+    assert independent_trials(versions) < 1.5 * apart
+    assert independent_trials(np.repeat(x[:, :1], 50, axis=1)) == 1
+    assert independent_trials(noise(900, 300, seed=5)) > 6 * apart
 
 
 def test_figures_of_a_series_worked_out_by_hand():

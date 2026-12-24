@@ -17,7 +17,7 @@ from orpflow.factors.market import YEAR, bill_yield, last_day, resting, universe
 from orpflow.factors.portfolio import scores
 from orpflow.factors.premia import factor_returns
 from orpflow.factors.strategies import BOOSTED, STRATEGIES, smooth_views
-from orpflow.factors.study import CONFIG, Result, Study
+from orpflow.factors.study import ANOTHER_UNIVERSE, CONFIG, Result, Study
 
 # How the result depends on choices that could have been made differently. None of these is a
 # candidate: they show whether it hangs on a detail.
@@ -99,7 +99,7 @@ def evaluate(split: str) -> dict:
     out = {"split": split, "first": str(first), "last": str(last)}
     out["bills"] = _bills_by_month(days[days >= np.datetime64(first, "D")])
     # Another universe or hour means another model: those are fitted in their own processes.
-    apart = {k: v for k, v in VARIANTS.items() if {"size", "exec_hour"} & set(v)}
+    apart = {k: v for k, v in VARIANTS.items() if ANOTHER_UNIVERSE & set(v)}
     with ProcessPoolExecutor(WORKERS) as pool:
         running = {k: pool.submit(_vary, study.varied(**v), first) for k, v in apart.items()}
         out["strategies"] = {n: summary(run(study), days, first) for n, run in STRATEGIES.items()}

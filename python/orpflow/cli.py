@@ -112,6 +112,15 @@ def cmd_evidence(_: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_bias(_: argparse.Namespace) -> int:
+    from orpflow.factors import bias
+
+    out = RESULTS / "factors_bias.json"
+    out.write_text(json.dumps(bias.evaluate()) + "\n")
+    print(f"wrote {out}")
+    return 0
+
+
 def cmd_follow(_: argparse.Namespace) -> int:
     from orpflow.factors.suite import follow
 
@@ -170,6 +179,8 @@ def main(argv: list[str] | None = None) -> int:
     q.set_defaults(run=cmd_trials)
     q = sub.add_parser("evidence", help="try to break the result of the factor study")
     q.set_defaults(run=cmd_evidence)
+    q = sub.add_parser("bias", help="run the factor study with the usual mistakes, on purpose")
+    q.set_defaults(run=cmd_bias)
     q = sub.add_parser("follow", help="judge the named strategies on the months since the study")
     q.set_defaults(run=cmd_follow)
     q = sub.add_parser("report", help="refresh the tables and figures in the documentation")
