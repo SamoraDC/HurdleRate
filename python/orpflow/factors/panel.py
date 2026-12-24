@@ -29,7 +29,13 @@ import pyarrow.parquet as pq
 
 from orpflow.config import data_dir
 from orpflow.factors import archive
-from orpflow.factors.archive import FUNDING, PERP_BARS, PERP_BARS_BY_DAY, SPOT_BARS
+from orpflow.factors.archive import (
+    FUNDING,
+    INDEX_BY_DAY,
+    PERP_BARS,
+    PERP_BARS_BY_DAY,
+    SPOT_BARS,
+)
 
 # Yield of three-month Treasury bills: what the money would earn without any strategy.
 BILLS = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DTB3&cosd=2019-12-01"
@@ -70,11 +76,13 @@ def _by_hour(rows: pa.Table, hour: np.ndarray, fields: tuple[str, ...]) -> dict[
     return out
 
 
+BAR_TYPES = {"open_time": pa.int64()} | dict.fromkeys(BAR_FIELDS, pa.float64())
+
+
 def read_bars(*folders: Path) -> dict[str, np.ndarray]:
     """All hourly bars of one symbol, one entry per hour, in time order."""
-    keep = {"open_time": pa.int64()} | dict.fromkeys(BAR_FIELDS, pa.float64())
     paths = [p for f in folders for p in sorted(f.glob("*.zip"))]
-    rows = pa.concat_tables([_csv(p, BAR_COLUMNS, keep) for p in paths])
+    rows = pa.concat_tables([_csv(p, BAR_COLUMNS, BAR_TYPES) for p in paths])
     t = rows.column("open_time").to_numpy()
     t = np.where(t > 10**14, t // 1000, t)  # spot files count microseconds since 2025
     if np.any(t % HOUR_MS):
@@ -112,12 +120,43 @@ def contracts(bars: dict[str, np.ndarray]) -> list[dict[str, np.ndarray]]:
     return [dict(zip(bars, part, strict=True)) for part in parts]
 
 
-def daily(bars: dict[str, np.ndarray], funding: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+def settlement(traded_minutes: np.ndarray, minutes: np.ndarray, index: np.ndarray) -> float:
+    """Average of the price index over the half hour before a contract stopped trading.
+
+    That is how the exchange closes whoever still holds it. Trading stops on a half hour, and a few
+    late fills are reported in the minutes after that. A stop at any other time is taken as it is.
+    """
+    end = int(traded_minutes[-1]) + 1
+    stop = end - end % 30 if end % 30 <= 10 else end
+    use = (minutes >= stop - 30) & (minutes < stop)
+    return float(index[use].mean()) if use.sum() >= 25 else float("nan")
+
+
+def _settled(symbol: str, day: int) -> float:
+    """Settlement price of a contract that ended on ``day``, NaN if the minutes are missing."""
+    name = f"{symbol}-1m-{np.datetime64(day, 'D')}.zip"
+    bars, index = (
+        archive_dir() / b / symbol / "1m" / name for b in (PERP_BARS_BY_DAY, INDEX_BY_DAY)
+    )
+    if not (bars.exists() and index.exists()):
+        return float("nan")
+    bars, index = (_csv(p, BAR_COLUMNS, BAR_TYPES) for p in (bars, index))
+    minute = [t.column("open_time").to_numpy() // 60_000 for t in (bars, index)]
+    traded = minute[0][bars.column("quote_volume").to_numpy() > 0]
+    if not len(traded):
+        return float("nan")
+    return settlement(traded, minute[1], index.column("close").to_numpy())
+
+
+def daily(
+    bars: dict[str, np.ndarray], funding: dict[str, np.ndarray], settled: float = float("nan")
+) -> dict[str, np.ndarray]:
     """One row per day of a single contract, plus a last row with its settlement price.
 
     ``alive`` is false in that last row: the contract no longer trades and whoever still held
-    it was closed at ``px_HH``, the last price. On other days ``vol_HH`` is zero when nothing
-    traded during the hour, and ``px_HH`` is then the last price before it.
+    it was closed at ``px_HH``, which is ``settled`` or, if that is not known, the last price. On
+    other days ``vol_HH`` is zero when nothing traded during the hour, and ``px_HH`` is then the
+    last price before it.
     """
     hour, close = bars["hour"], bars["close"]
     first, last = int(hour[0] // 24), int(hour[-1] // 24)
@@ -167,23 +206,36 @@ def daily(bars: dict[str, np.ndarray], funding: dict[str, np.ndarray]) -> dict[s
         start = out["day"] * 24 + h
         at = np.minimum(np.searchsorted(hour, start), len(hour) - 1)
         traded = hour[at] == start
-        out[f"px_{h:02d}"] = np.where(traded, average[at], latest(start))
+        idle = latest(start)
+        if np.isfinite(settled):
+            idle = np.where(start > hour[-1], settled, idle)
+        out[f"px_{h:02d}"] = np.where(traded, average[at], idle)
         out[f"vol_{h:02d}"] = np.where(traded, bars["quote_volume"][at], 0.0)
         out[f"fund_{h:02d}"] = per_day(dollars, h)
     return out
 
 
+def _bars_of(symbol: str) -> list[dict[str, np.ndarray]]:
+    """The contracts of a perpetual, from its monthly files and the daily ones that fill gaps."""
+    folders = [archive_dir() / base / symbol / "1h" for base in (PERP_BARS, PERP_BARS_BY_DAY)]
+    return contracts(read_bars(*folders))
+
+
 def build(symbol: str, base: str = PERP_BARS) -> pa.Table:
     """Daily rows of every contract that traded under ``symbol``."""
     root = archive_dir()
-    folders = [root / base / symbol / "1h"]
-    paid = {"hour": np.zeros(0, np.int64), "rate": np.zeros(0)}
     if base == PERP_BARS:
-        folders.append(root / PERP_BARS_BY_DAY / symbol / "1h")
-        paid = read_funding(root / FUNDING / symbol)
+        found, paid = _bars_of(symbol), read_funding(root / FUNDING / symbol)
+        ends = [_settled(symbol, int(bars["hour"][-1] // 24)) for bars in found]
+    else:
+        found = contracts(read_bars(root / base / symbol / "1h"))
+        paid, ends = (
+            {"hour": np.zeros(0, np.int64), "rate": np.zeros(0)},
+            [float("nan")] * len(found),
+        )
     tables = []
-    for k, bars in enumerate(contracts(read_bars(*folders)), 1):
-        rows = daily(bars, paid)
+    for k, (bars, settled) in enumerate(zip(found, ends, strict=True), 1):
+        rows = daily(bars, paid, settled)
         name = symbol if k == 1 else f"{symbol}.{k}"
         columns = {"contract": pa.array([name] * len(rows["day"])).dictionary_encode()}
         columns |= {c: pa.array(v) for c, v in rows.items()}
@@ -205,10 +257,17 @@ def coins_per_unit(perpetual: str) -> float:
     return MULTIPLIERS[found[1]] if found else 1.0
 
 
-def _missing_days(symbol: str) -> set[str]:
+def _missing_days(symbol: str, last: int) -> set[str]:
+    """Days without a bar in the monthly files, from the first one up to the day ``last``."""
     have = np.unique(read_bars(archive_dir() / PERP_BARS / symbol / "1h")["hour"] // 24)
-    gone = np.setdiff1d(np.arange(have[0], have[-1] + 1), have)
+    gone = np.setdiff1d(np.arange(have[0], last + 1), have)
     return {str(d) for d in gone.astype("datetime64[D]")}
+
+
+def _last_days(symbol: str, last: int) -> list[str]:
+    """The last trading day of every contract of the symbol that ended before the day ``last``."""
+    ends = (int(bars["hour"][-1] // 24) for bars in _bars_of(symbol))
+    return [str(np.datetime64(d, "D")) for d in ends if d < last]
 
 
 def refresh(last_month: str, workers: int = 3) -> dict[str, int]:
@@ -229,11 +288,15 @@ def refresh(last_month: str, workers: int = 3) -> dict[str, int]:
     perps = [s for s in perps if (root / PERP_BARS / s / "1h").exists()]
     spots = [s for s in spots if (root / SPOT_BARS / s / "1h").exists()]
     (out / "bills.csv").write_bytes(archive._get(BILLS))
+    last = int((np.datetime64(last_month, "M") + 1).astype("datetime64[D]").astype(int)) - 1
     rows = {}
-    with ProcessPoolExecutor(workers) as pool:
-        gaps = zip(perps, pool.map(_missing_days, perps, chunksize=8), strict=True)
-        with ThreadPoolExecutor(8) as threads:
-            list(threads.map(lambda g: archive.mirror_days(*g, root) if g[1] else 0, gaps))
+    with ProcessPoolExecutor(workers) as pool, ThreadPoolExecutor(8) as threads:
+        gaps = pool.map(partial(_missing_days, last=last), perps, chunksize=8)
+        filled = [(s, days) for s, days in zip(perps, gaps, strict=True) if days]
+        list(threads.map(lambda g: archive.mirror_days(*g, root), filled))
+        ends = pool.map(partial(_last_days, last=last), perps, chunksize=8)
+        final = [(s, day) for s, days in zip(perps, ends, strict=True) for day in days]
+        list(threads.map(lambda g: archive.mirror_last_minutes(*g, root), final))
         for base, symbols, name in ((PERP_BARS, perps, "perp"), (SPOT_BARS, spots, "spot")):
             tables = [t for t in pool.map(partial(build, base=base), symbols, chunksize=8) if t]
             pq.write_table(pa.concat_tables(tables), out / f"{name}_daily.parquet")

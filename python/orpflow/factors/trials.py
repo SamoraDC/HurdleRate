@@ -236,9 +236,11 @@ FAMILIES: dict[str, dict[str, Trial]] = {
     "single": _trials(_single()),
 }
 
-# Which configuration of its family each headline strategy is.
+# Which configuration of its family each headline strategy is. The wider universe was a check of the
+# primary. It is named for the months after the holdout, so it is judged with the others.
 REGISTERED = {
     "blend/boosted": ("blend", "learned, 7 to 56 days, carry"),
+    "blend/200 contracts": ("blend", "learned, 7 to 56 days, carry, 200 contracts"),
     "model/boosted": ("learned", "registered"),
     "model/walk_forward": ("linear", "premia, held 7"),
     "model/composite": ("linear", "average, held 7"),

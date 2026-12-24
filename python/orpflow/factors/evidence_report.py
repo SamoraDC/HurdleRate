@@ -15,13 +15,14 @@ import numpy as np
 from orpflow import stats
 from orpflow.factors import allocate, trials
 from orpflow.factors.confidence import Search, Verdict, Whole, bills, judge, search, whole
-from orpflow.factors.report import NAMES, RESULTS, SPLITS, YEAR, FactorResults, _interval, _percent
+from orpflow.factors.report import RESULTS, SPLITS, YEAR, FactorResults, _interval, _percent
 from orpflow.performance import figures, next_year
 
 FILE = RESULTS / "factors_evidence.json"
 BIAS = RESULTS / "factors_bias.json"
 JUDGED = (
     "blend/boosted",
+    "blend/200 contracts",
     "model/boosted",
     "model/walk_forward",
     "factor/taker_flow",
@@ -31,6 +32,7 @@ JUDGED = (
 )
 SHORT = {
     "blend/boosted": "Blend",
+    "blend/200 contracts": "Blend, 200 contracts",
     "model/boosted": "Learned model",
     "model/walk_forward": "Linear model",
     "model/composite": "Plain average",
@@ -63,7 +65,7 @@ class Evidence:
 
     @cached_property
     def verdicts(self) -> dict[str, Verdict]:
-        return judge(self.results, self.search)
+        return judge(self.search)
 
     @cached_property
     def whole(self) -> Whole:
@@ -80,6 +82,13 @@ class Evidence:
             label: allocate.follow(every if rule is allocate.best_so_far else net, paid, days, rule)
             for label, rule in RULES.items()
         }
+
+    def net(self, split: str, name: str) -> tuple[np.ndarray, np.ndarray]:
+        """Days and daily net returns of a headline strategy, from its first position on."""
+        s = self.search
+        x = s.excess[:, s.column(name)] + bills(self.results, s.days)
+        use = s.rows(split) & np.isfinite(x)
+        return s.days[use], x[use]
 
     def account(self, name: str, capital: float, times: int = 1) -> tuple[np.ndarray, np.ndarray]:
         """Days and daily net returns of an account of this size."""
@@ -116,7 +125,9 @@ def confidence_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
         cells = [str(v.trials), f"{v.dev.overfitting:.2f}", f"{v.dev.loss:.2f}"]
         cells += [f"{x:.2f}" for x in (v.sharpe["dev"], v.deflated, v.deflated_effective)]
         cells += [f"{v.sharpe['holdout']:.2f}"]
-        cells += [f"{p:.3f}" for p in (v.p_dev, v.p_holdout, v.p_whole)]
+        cells += [
+            f"{p:.3f}" if p >= 0.001 else "< 0.001" for p in (v.p_dev, v.p_holdout, v.p_whole)
+        ]
         rows.append([SHORT[name], *cells])
     return header, rows
 
@@ -141,14 +152,20 @@ def search_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
     ]
 
 
-def _figures(e: Evidence, split: str, name: str) -> dict[str, float]:
-    days, net = e.results.net(split, name)
-    return figures(net, bills(e.results, days), days)
+def risk_figures(e: Evidence, split: str, name: str) -> dict[str, float]:
+    """The usual figures, and what is left of the return once the market is taken out."""
+    days, net = e.net(split, name)
+    when, market = e.results.net(split, "benchmark/market")
+    paid = bills(e.results, days)
+    x, m = net - paid, market[np.isin(when, days)] - paid
+    slope = float(np.cov(x, m)[0, 1] / m.var(ddof=1))
+    apart = {"beta": slope, "alpha": float((x - slope * m).mean() * YEAR)}
+    return figures(net, paid, days) | apart | {"market": float(np.corrcoef(x, m)[0, 1])}
 
 
 FIGURES = {
     "Net return, a year": ("return", "%"),
-    "Volatility, a year": ("volatility", "%"),
+    "Volatility, a year": ("volatility", "1%"),
     "Sharpe ratio, above bills": ("sharpe", ""),
     "Sortino ratio, above bills": ("sortino", ""),
     "Calmar ratio": ("calmar", ""),
@@ -160,6 +177,8 @@ FIGURES = {
     "One day in twenty loses more than": ("var_95", "2%"),
     "and then on average": ("cvar_95", "2%"),
     "Gains for each dollar lost": ("profit_factor", ""),
+    "Correlation with the market": ("market", ""),
+    "Above bills and not explained by the market, a year": ("alpha", "%"),
     "Skewness": ("skew", ""),
     "Kurtosis (3 is normal)": ("kurtosis", "1"),
 }
@@ -173,6 +192,8 @@ def _cell(x: float, how: str) -> str:
             return _percent(-x)
         case "0%":
             return f"{100 * x:.0f}%"
+        case "1%":
+            return f"{100 * x:.1f}%"
         case "2%":
             return f"{100 * x:.2f}%"
         case "d":
@@ -184,7 +205,7 @@ def _cell(x: float, how: str) -> str:
 
 
 def figure_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
-    found = {(n, s): _figures(e, s, n) for n in JUDGED for s in SPLITS}
+    found = {(n, s): risk_figures(e, s, n) for n in JUDGED for s in SPLITS}
     header = ["dev / holdout", *(SHORT[n] for n in JUDGED)]
     rows = [
         [label, *(" / ".join(_cell(found[n, s][key], how) for s in SPLITS) for n in JUDGED)]
@@ -205,7 +226,7 @@ def account_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
     header = ["holdout: gain a year (largest fall)", *(f"${c:,.0f}" for c in capitals)]
     held = dict.fromkeys((a["strategy"], a["times"]) for a in e.checks["accounts"])
     rows = []
-    for name, times in sorted(held, key=lambda k: (k[0] != "blend/boosted", k[1])):
+    for name, times in sorted(held, key=lambda k: (list(SHORT).index(k[0]), k[1])):
         cells = []
         for c in capitals:
             days, x = e.account(name, c, times)
@@ -294,6 +315,19 @@ def attempt_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
     ]
 
 
+def cost_scale_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
+    """Holdout results with dearer trading."""
+    found = e.checks["costs"]
+    scales = list(next(iter(found.values())))
+    header = ["holdout, net a year (Sharpe ratio)"]
+    header += ["costs as modelled" if k == "1" else f"{k} times as high" for k in scales]
+    rows = [
+        [SHORT[n], *(f"{_percent(r[k]['net'])} ({r[k]['sharpe']:.2f})" for k in scales)]
+        for n, r in found.items()
+    ]
+    return header, rows
+
+
 def fact_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
     """How many of the contracts that were traded each year are gone today."""
     f = e.bias["published"]["facts"]
@@ -320,9 +354,9 @@ def bias_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
     header = ["net a year, dev / holdout", *labels.values(), "10% lost on every contract that ends"]
     rows = []
     for name in e.bias["published"]["strategies"]:
-        found = {k: e.bias[k]["strategies"][name] for k in labels}
-        cells = [cell(v, "net") for v in found.values()]
-        rows.append([SHORT[name], *cells, cell(found["published"], "worse_end")])
+        found = [e.bias[k]["strategies"].get(name) for k in labels]
+        cells = [cell(v, "net") if v else "" for v in found]
+        rows.append([SHORT[name], *cells, cell(found[0], "worse_end")])
     return header, rows
 
 
@@ -345,10 +379,11 @@ ROWS = {
     "factor_machines": machine_rows,
     "factor_attempts": attempt_rows,
     "factor_delays": delay_rows,
+    "factor_cost_scales": cost_scale_rows,
     "factor_facts": fact_rows,
     "factor_bias": bias_rows,
     "factor_accounts": account_rows,
     "factor_calendar": calendar_rows,
     "factor_outlook": outlook_rows,
 }
-assert set(SHORT) == set(trials.REGISTERED) and set(SHORT) <= set(NAMES)
+assert set(SHORT) == set(trials.REGISTERED)

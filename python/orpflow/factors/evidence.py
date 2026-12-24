@@ -4,13 +4,17 @@
   machinery, such as a universe that knows the future, and not from the features.
 * **Cross-validation.** The model is fitted on some parts of the history and judged on the others,
   for every choice of parts (combinatorial purged cross-validation, Lopez de Prado, 2018).
+* **Later days.** Development was first computed without any later day in memory. If anything looked
+  ahead, the same days would come out differently with six years loaded.
 * **Delays.** The same positions, taken days later. What is really known about the next week fades
   slowly. What leaked from the next day is gone at once.
+* **Costs.** Twice and three times what the model says, because small coins are hard to price.
 * **Accounts.** The same strategies with less money, where the exchange's smallest order matters.
 """
 
 from __future__ import annotations
 
+import json
 from concurrent.futures import ProcessPoolExecutor
 from datetime import date
 from itertools import combinations, pairwise, product
@@ -19,15 +23,30 @@ from multiprocessing import get_context
 import numpy as np
 
 from orpflow import stats
+from orpflow.config import ROOT
 from orpflow.factors import learned
 from orpflow.factors.market import YEAR, bill_yield
-from orpflow.factors.strategies import BOOSTED, STRATEGIES
+from orpflow.factors.strategies import BOOSTED, STRATEGIES, Strategy
 from orpflow.factors.study import CONFIG, Result, Study
 
 CHECKS, ACCOUNTS = CONFIG["evidence"], CONFIG["accounts"]
 WORKERS = 4
-DELAYED = ("blend/boosted", "model/boosted", "factor/taker_flow", "trend/horizons")
+DELAYED = (
+    "blend/boosted",
+    "blend/200 contracts",
+    "model/boosted",
+    "factor/taker_flow",
+    "trend/horizons",
+)
 FUNDED = (*DELAYED, "fundamental/composite", "factor/momentum")
+DOUBLED = ("blend/boosted", "blend/200 contracts")  # also with positions twice as large
+
+
+def headline(name: str) -> tuple[Strategy, dict]:
+    """A strategy and the setup it runs in."""
+    if name == "blend/200 contracts":
+        return STRATEGIES["blend/boosted"], {"size": 200}
+    return STRATEGIES[name], {}
 
 
 def ratios(r: Result, days: np.ndarray, use: np.ndarray | None = None) -> dict[str, float]:
@@ -84,6 +103,8 @@ def paths(forecasts: dict[tuple[int, ...], np.ndarray], groups: list[slice]) -> 
 def _begin(last: date) -> None:
     global _study
     _study = Study(last)
+    # Once for all jobs: what is there when a study is varied is handed on.
+    _ = _study.spot, _study.fundamentals, _study.forecast
 
 
 def _placebo(seed: int) -> dict[str, float]:
@@ -131,15 +152,36 @@ def _walk_forward(_: None) -> dict[str, float]:
     return ratios(BOOSTED(_study), _study.m.days)
 
 
+def _changed_by_later_days(name: str) -> float:
+    """Largest change of a daily development result, in basis points of the capital."""
+    published = json.loads((ROOT / "reports/research/factors_dev.json").read_text())
+    known = published["strategies"][name]
+    first = int(np.searchsorted(_study.m.days, np.datetime64(known["first"])))
+    net = STRATEGIES[name](_study).net[first : first + len(known["net_bps"])]
+    return round(float(np.abs(1e4 * net - known["net_bps"]).max()), 4)
+
+
 def _delayed(job: tuple[str, int]) -> dict[str, float]:
     name, days = job
-    return ratios(STRATEGIES[name](_study.varied(delay_days=days)), _study.m.days)
+    run, setup = headline(name)
+    return ratios(run(_study.varied(delay_days=days, **setup)), _study.m.days)
+
+
+def _dearer(job: tuple[str, float]) -> dict[str, float]:
+    """Holdout result if every fee, spread and price impact were this many times larger."""
+    name, scale = job
+    run, setup = headline(name)
+    r, days = run(_study.varied(cost_scale=scale, **setup)), _study.m.days
+    use = days > np.datetime64(CONFIG["sample"]["dev_last"])
+    after = ratios(r, days, use)["after"]
+    return {"net": round(float(r.net[use].mean()) * YEAR, 4), "sharpe": after}
 
 
 def _account(job: tuple[str, float, int]) -> dict:
     """Daily net returns of an account, with ``times`` the usual positions."""
     name, capital, times = job
-    r = STRATEGIES[name](_study.varied(capital=capital * times, whole_orders=True))
+    run, setup = headline(name)
+    r = run(_study.varied(capital=capital * times, whole_orders=True, **setup))
     keep = np.arange(len(_study.m.days)) >= r.first
     keep &= _study.m.days >= np.datetime64(CONFIG["sample"]["dev"])
     return {
@@ -152,12 +194,16 @@ def _account(job: tuple[str, float, int]) -> dict:
 
 def evaluate(last: date | None = None) -> dict:
     last = last or date.fromisoformat(CONFIG["sample"]["holdout_last"])
-    delays = list(product(DELAYED, CHECKS["delays"]))
+    delays, scales = (list(product(DELAYED, CHECKS[k])) for k in ("delays", "cost_scales"))
     funded = [(n, c, 1) for n, c in product(FUNDED, ACCOUNTS["capitals"])]
-    funded += [("blend/boosted", c, 2) for c in ACCOUNTS["capitals"]]
+    funded += [(n, c, 2) for n, c in product(DOUBLED, ACCOUNTS["capitals"])]
     picks = list(combinations(range(CHECKS["groups"]), CHECKS["left_out"]))
     with ProcessPoolExecutor(WORKERS, get_context("spawn"), _begin, (last,)) as pool:
+        later_days = dict(
+            zip(STRATEGIES, pool.map(_changed_by_later_days, STRATEGIES), strict=True)
+        )
         late = list(pool.map(_delayed, delays))
+        dearer = list(pool.map(_dearer, scales))
         accounts = list(pool.map(_account, funded))
         forecasts = dict(zip(picks, pool.map(_left_out, picks), strict=True))
         whole = paths(forecasts, _groups(Study(last)))
@@ -165,9 +211,11 @@ def evaluate(last: date | None = None) -> dict:
         apart, each = pool.map(_path, whole), pool.map(_split, forecasts.items())
         out["cross_validation"] = {"paths": list(apart), "splits": list(each)}
         out["placebos"] = list(pool.map(_placebo, range(CHECKS["placebos"])))
-    out["delays"] = {n: {} for n in DELAYED}
-    for (name, days), found in zip(delays, late, strict=True):
-        out["delays"][name][str(days)] = found
+    out["later_days"] = later_days
+    for key, jobs, found in (("delays", delays, late), ("costs", scales, dearer)):
+        out[key] = {n: {} for n in DELAYED}
+        for (name, setting), result in zip(jobs, found, strict=True):
+            out[key][name][str(setting)] = result
     out["accounts"] = [
         {"strategy": n, "capital": c, "times": t} | found
         for (n, c, t), found in zip(funded, accounts, strict=True)

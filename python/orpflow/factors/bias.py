@@ -15,8 +15,8 @@ from multiprocessing import get_context
 import numpy as np
 
 from orpflow import stats
+from orpflow.factors.evidence import headline
 from orpflow.factors.market import YEAR, bill_yield
-from orpflow.factors.strategies import STRATEGIES
 from orpflow.factors.study import CONFIG, Result, Study
 from orpflow.factors.suite import period
 
@@ -36,6 +36,7 @@ TESTED = (
     "fundamental/composite",
     "factor/momentum",
 )
+WIDE = ("published", "only contracts that still trade")  # also with 200 contracts
 WORSE_END = 0.10  # a further loss on every position that is open when a contract ends
 
 
@@ -76,7 +77,10 @@ def worse_end(r: Result, alive: np.ndarray, loss: float = WORSE_END) -> np.ndarr
 
 def _measure(s: Study, name: str) -> dict:
     """Net return a year and Sharpe ratio above bills by split, and what ended contracts gave."""
-    r, days = STRATEGIES[name](s), s.m.days
+    run, setup = headline(name)
+    if setup:
+        s = s.varied(**setup)
+    r, days = run(s), s.m.days
     end, gone = worse_end(r, s.m.alive), ends(s.m.alive)
     each = np.sum([b.by_contract for b in r.books], axis=0)
     out = {}
@@ -94,14 +98,16 @@ def _measure(s: Study, name: str) -> dict:
     return out
 
 
-def _run(job: tuple[date, dict]) -> dict:
-    last, changes = job
+def _run(job: tuple[date, str]) -> dict:
+    last, mistake = job
+    changes = MISTAKES[mistake]
     s = Study(last).varied(**changes) if changes else Study(last)
-    return {"strategies": {n: _measure(s, n) for n in TESTED}, "facts": facts(s)}
+    names = (*TESTED, "blend/200 contracts") if mistake in WIDE else TESTED
+    return {"strategies": {n: _measure(s, n) for n in names}, "facts": facts(s)}
 
 
 def evaluate(last: date | None = None) -> dict:
     last = last or date.fromisoformat(CONFIG["sample"]["holdout_last"])
     with ProcessPoolExecutor(WORKERS, get_context("spawn")) as pool:
-        found = list(pool.map(_run, ((last, changes) for changes in MISTAKES.values())))
+        found = list(pool.map(_run, ((last, mistake) for mistake in MISTAKES)))
     return {"last": str(last)} | dict(zip(MISTAKES, found, strict=True))

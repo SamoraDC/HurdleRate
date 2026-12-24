@@ -211,6 +211,32 @@ def test_daily_rows_put_prices_and_funding_on_the_right_side_of_the_execution():
     assert d["close"].tolist() == [123, 147, 159, 159]
 
 
+def test_whoever_holds_a_contract_at_the_end_gets_the_average_of_the_index():
+    minutes = np.arange(5000)
+    index = np.where(minutes < 540, 100.0, 90.0)
+    index[510:540] = np.linspace(99, 101, 30)
+    # Trading stops at 09:00, minute 540, and a last fill is reported two minutes later.
+    assert panel.settlement(np.array([3, 200, 541]), minutes, index) == pytest.approx(100.0)
+    # A stop at 12:16 is no half hour: the thirty minutes before it count.
+    assert panel.settlement(np.array([735]), minutes, index) == pytest.approx(90.0)
+    assert np.isnan(panel.settlement(np.array([541]), minutes[530:], index[530:]))
+
+    b = bars(np.arange(2400, 2410), np.full(10, 50.0))
+    d = panel.daily(b, {"hour": np.zeros(0, np.int64), "rate": np.zeros(0)}, settled=48.0)
+    assert d["px_01"].tolist() == [50, 48] and d["px_12"].tolist() == [48, 48]
+    assert d["close"].tolist() == [50, 50]  # signals see prices that were traded
+
+
+def test_days_after_the_last_monthly_file_are_asked_for(tmp_path, monkeypatch):
+    first = int(np.datetime64("2026-06-28").astype(int))
+    hours = np.arange(first * 24, (first + 3) * 24)
+    monkeypatch.setattr(panel, "read_bars", lambda *folders: bars(hours, np.full(len(hours), 1.0)))
+    assert panel._missing_days("AERGOUSDT", first + 2) == set()
+    assert panel._missing_days("AERGOUSDT", first + 4) == {"2026-07-01", "2026-07-02"}
+    assert panel._last_days("AERGOUSDT", first + 2) == []
+    assert panel._last_days("AERGOUSDT", first + 4) == ["2026-06-30"]
+
+
 def test_a_long_silence_starts_a_new_contract_and_empty_hours_are_dropped():
     b = bars([0, 1, 2, 60, 61], [1.0, 2, 3, 50, 51])
     b["quote_volume"][1] = 0

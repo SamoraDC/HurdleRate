@@ -3,8 +3,8 @@
 Computed from published files alone: the daily returns of all trials, and the results of the two
 splits. Three answers, from the most to the least forgiving:
 
-* the holdout by itself. Nothing was searched there, but 24 strategies were looked at, so this is
-  a fair test only of the one that was named in advance;
+* the holdout by itself. Nothing was searched there, but many strategies were looked at, so this
+  is a fair test only of the one that was named in advance;
 * development data, corrected for the size of the search;
 * all days, corrected for the search as if the holdout had been searched as well. This is the same
   strict rule for every strategy, whatever was known about it and when.
@@ -62,19 +62,6 @@ def search(r: FactorResults) -> Search:
     return Search(days, keys, net - bills(r, days)[:, None], border)
 
 
-def registered(r: FactorResults, split: str) -> tuple[list[str], np.ndarray]:
-    """Returns above Treasury bills of the strategies that were looked at in the holdout.
-
-    A gap stands for the days before a strategy had its first position.
-    """
-    names = [n for n in r.split(split)["strategies"] if not n.startswith("benchmark/")]
-    columns = [r.excess(split, n) for n in names]
-    out = np.full((max(map(len, columns)), len(names)), np.nan)
-    for k, x in enumerate(columns):
-        out[len(out) - len(x) :, k] = x
-    return names, out
-
-
 def named_in_advance(v: Verdict) -> float:
     """One p-value from the two independent samples (Fisher), for the primary strategy only."""
     return float(combine_pvalues([v.p_dev, v.p_holdout], method="fisher").pvalue)
@@ -96,14 +83,14 @@ class Verdict:
     p_whole: float  # all days, corrected for all trials
 
 
-def judge(r: FactorResults, s: Search) -> dict[str, Verdict]:
+def judge(s: Search) -> dict[str, Verdict]:
     corrected, strict = (stepdown(s.excess[s.rows(split)])[1] for split in ("dev", "all"))
     effective = independent_trials(s.excess[s.rows("dev")])
-    names, table = registered(r, "holdout")
-    alone = stepdown(table)[0]
+    headlines = [s.column(name) for name in trials.REGISTERED]
+    alone = stepdown(s.excess[s.rows("holdout")][:, headlines])[0]
     out = {}
-    for name, (family, _) in trials.REGISTERED.items():
-        k = s.column(name)
+    for i, (name, (family, _)) in enumerate(trials.REGISTERED.items()):
+        k = headlines[i]
         x = {split: s.excess[s.rows(split), k] for split in (*SPLITS, "all")}
         x = {split: v[np.isfinite(v)] for split, v in x.items()}
         out[name] = Verdict(
@@ -115,7 +102,7 @@ def judge(r: FactorResults, s: Search) -> dict[str, Verdict]:
             deflated_effective=stats.deflated_sharpe(x["dev"], effective),
             deflated_whole=stats.deflated_sharpe(x["all"], len(s.keys)),
             p_dev=float(corrected[k]),
-            p_holdout=float(alone[names.index(name)]),
+            p_holdout=float(alone[i]),
             p_whole=float(strict[k]),
         )
     return out

@@ -38,7 +38,9 @@ def test_small_orders_are_whole_multiples_and_any_position_can_be_closed():
 
 def test_every_headline_strategy_is_one_of_the_trials():
     for name, (family, trial) in trials.REGISTERED.items():
-        assert name in STRATEGIES and trial in trials.FAMILIES[family]
+        run, setup = evidence.headline(name)
+        assert run in STRATEGIES.values() and trial in trials.FAMILIES[family]
+        assert setup == trials.FAMILIES[family][trial].setup
     assert sum(map(len, trials.FAMILIES.values())) > 250
 
 
@@ -151,6 +153,7 @@ def made_up(monkeypatch):
             name: {"first": first, "net_bps": (1e4 * families[f][n][rows]).tolist()}
             for name, (f, n) in trials.REGISTERED.items()
         }
+        found["benchmark/market"] = {"first": first, "net_bps": rng.normal(0, 200, rows.sum())}
         months = np.unique(days[rows].astype("datetime64[M]"))
         return {"first": first, "bills": {str(m): 0.0 for m in months}, "strategies": found}
 
@@ -172,6 +175,7 @@ def made_up(monkeypatch):
         "placebos": [ratio] * 3,
         "cross_validation": {"paths": [ratio] * 2, "splits": [ratio] * 4},
         "delays": {"blend/boosted": {"0": ratio, "1": ratio, "7": ratio}},
+        "costs": {"blend/boosted": {k: {"net": 0.1, "sharpe": 1.0} for k in ("1", "2")}},
         "accounts": accounts,
     }
     results = report.FactorResults(split(border), split(~border))

@@ -25,6 +25,7 @@ FILES = "https://data.binance.vision"
 NS = "{http://s3.amazonaws.com/doc/2006-03-01/}"
 PERP_BARS = "data/futures/um/monthly/klines"
 PERP_BARS_BY_DAY = "data/futures/um/daily/klines"
+INDEX_BY_DAY = "data/futures/um/daily/indexPriceKlines"
 FUNDING = "data/futures/um/monthly/fundingRate"
 SPOT_BARS = "data/spot/monthly/klines"
 WORKERS = 48
@@ -69,10 +70,11 @@ def folders(prefix: str) -> list[str]:
     return sorted(p[len(base) :].rstrip("/") for p in found)
 
 
-def files(prefix: str) -> list[Entry]:
-    """Archives directly below ``prefix``, without the checksum files next to them."""
+def files(prefix: str, start: str = "") -> list[Entry]:
+    """Archives directly below ``prefix`` whose names begin with ``start``, without the checksum
+    files next to them."""
     out = []
-    for page in _pages(prefix.rstrip("/") + "/"):
+    for page in _pages(prefix.rstrip("/") + "/" + start):
         for e in page.iterfind(f"{NS}Contents"):
             key = e.findtext(f"{NS}Key")
             if key.endswith(".zip"):
@@ -119,8 +121,18 @@ def mirror(prefixes: list[str], root: Path, first: str, last: str) -> dict:
 def mirror_days(symbol: str, days: set[str], root: Path) -> int:
     """Fetch the daily bar files of the given days (YYYY-MM-DD), where they exist.
 
-    The monthly files of some fifty contracts lack a few days of February and April 2022.
+    The monthly files of some fifty contracts lack a few days of February and April 2022, and a
+    contract that ends in the middle of a month may have no file for that month at all.
     """
     found = files(f"{PERP_BARS_BY_DAY}/{symbol}/1h")
     wanted = [e for e in found if e.key.removesuffix(".zip")[-10:] in days]
     return sum(fetch(e, root) for e in wanted)
+
+
+def mirror_last_minutes(symbol: str, day: str, root: Path) -> int:
+    """Fetch the minutes of a day of the contract and of its price index, where they exist."""
+    name = f"{symbol}-1m-{day}"
+    found = [
+        e for base in (PERP_BARS_BY_DAY, INDEX_BY_DAY) for e in files(f"{base}/{symbol}/1m", name)
+    ]
+    return sum(fetch(e, root) for e in found)

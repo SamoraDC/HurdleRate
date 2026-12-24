@@ -193,6 +193,9 @@ def fitted(
     # same with any number of threads.
     fixed = {"objective": "regression", "deterministic": True, "force_row_wise": True}
     params = trees | fixed | {"verbose": -1, "num_threads": 1}
+    # LightGBM works in single precision. Further digits only hold rounding noise, which would
+    # make equal data look new.
+    y = y.astype(np.float32)
     key = hashlib.blake2b(digest_size=16)
     key.update(repr((sorted(params.items()), rounds, seeds, lgb.__version__)).encode())
     for a in (x, y, ahead):

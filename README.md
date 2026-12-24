@@ -11,7 +11,7 @@ after the decisions had been committed.
 | | Order flow | Factors |
 |---|---|---|
 | Position held for | seconds | days |
-| Data | 1.21 billion quotes of BTC, ETH and XRP | 698 contracts from 2020 to 2026, delisted ones included |
+| Data | 1.21 billion quotes of BTC, ETH and XRP | 695 contracts from 2020 to 2026, among them 177 that are gone |
 | Answer | Forecasts the next move, but fees take more than that is worth | A blend made money after costs in the holdout. Promising, not proven |
 
 ## Factors, held for days
@@ -114,13 +114,16 @@ make study                                             # development days
 .venv/bin/orpflow study --split holdout --again        # holdout, with the frozen model
 ```
 
-To repeat the factor study (2 GB, about an hour):
+To repeat the factor study (2 GB, about two hours, half of them for the last three lines):
 
 ```bash
 .venv/bin/orpflow panel                                # bars and funding of every contract
 .venv/bin/orpflow fundamentals                         # supply and fees of the coins
 .venv/bin/orpflow factors --split dev
 .venv/bin/orpflow factors --split holdout --again
+.venv/bin/orpflow trials                               # all 266 configurations of the search
+.venv/bin/orpflow evidence                             # attempts to break the result
+.venv/bin/orpflow bias                                 # the usual mistakes, made on purpose
 ```
 
 `orpflow report` then writes the tables and figures of these pages.

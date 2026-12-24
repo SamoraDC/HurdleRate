@@ -76,6 +76,7 @@ groups = 10                # parts of the history in the cross-validation of the
 left_out = 2               # parts that a fit does not see
 gap_days = 28              # and days after each of them that it does not see either
 delays = [0, 1, 2, 3, 5, 7, 14]
+cost_scales = [1, 2, 3, 5]
 
 [accounts]
 capitals = [1e4, 1e5, 5e5, 1e6]

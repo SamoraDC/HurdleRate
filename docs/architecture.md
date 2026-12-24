@@ -122,8 +122,14 @@ number, by module of `python/orpflow/factors`:
    contract. `portfolio` turns a view into a book without market exposure.
 4. `simulate` is the only place where a decision meets a price: a book decided at the end of one
    day is traded in the execution hour of the next. `costs` prices every trade.
-5. `suite` lists every strategy and check. `report` writes the tables. `config/factors.toml` holds
-   all choices.
+5. `study` holds what the strategies share, `strategies` puts each of them together, and `suite` runs
+   them on one split. `report` writes the tables. `config/factors.toml` holds all choices.
+6. `trials` repeats the whole search, `evidence` tries to break the learned model, `bias` makes the
+   usual mistakes on purpose, and `allocate` decides from past results alone. `confidence` judges
+   each strategy against all of that, and `evidence_report` writes it down.
+
+Fits of the learned model are kept in `data/factors/fits` under a hash of everything they depend on, the
+data included. Deleting them costs time and changes nothing.
 
 | Property | Where |
 |---|---|
@@ -133,6 +139,9 @@ number, by module of `python/orpflow/factors`:
 | A known premium is found, with the right timing | `test_factors.py` |
 | Supply and fees are used only after their delay and after the day they were first published | `test_factor_models.py` |
 | Luck is not promoted | `test_factor_report.py` |
+| The measures of overfitting know noise from skill, on tables where the truth is known | `test_snooping.py` |
+| Among made-up strategies only the one that earns something is believed | `test_factor_evidence.py` |
+| The machine that allocates, and the cross-validation, see nothing they should not | `test_factor_evidence.py` |
 
 ## The live service
 
