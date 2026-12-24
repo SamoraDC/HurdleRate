@@ -126,6 +126,11 @@ def cmd_follow(_: argparse.Namespace) -> int:
         print(
             f"{name}: {a['mean']:+.1%} [{a['lo']:+.1%}, {a['hi']:+.1%}], Sharpe {a['sharpe']:.2f}"
         )
+    for name, moves in found["to_check"].items():
+        print(
+            f"CHECK {name}: new, and moves {moves} times as much on weekends. If it is not a coin,"
+        )
+        print("  add it to `exclude` in config/factors.toml and run this again.")
     return 0
 
 

@@ -8,7 +8,7 @@ import pyarrow.parquet as pq
 import pytest
 from test_factors import make_market
 
-from orpflow.factors import fundamentals, learned
+from orpflow.factors import fundamentals, learned, market
 from orpflow.factors.premia import holding_return
 from orpflow.factors.strategies import STRATEGIES
 from orpflow.factors.study import Study, mean_known
@@ -146,3 +146,33 @@ def test_a_varied_study_keeps_only_what_the_change_does_not_touch():
     assert "costs" not in cheap.__dict__
     assert "m" not in s.varied(size=50).__dict__ and "m" not in s.varied(exec_hour=4).__dict__
     assert set(VARIED) <= set(STRATEGIES)
+
+
+def test_a_reused_ticker_is_left_out_without_losing_the_coin_that_had_it(tmp_path, monkeypatch):
+    from datetime import date
+
+    monkeypatch.setenv("ORPFLOW_DATA", str(tmp_path))
+    (tmp_path / "factors").mkdir()
+    first = int(np.datetime64("2026-11-01").astype(int))
+    names = ["ANTUSDT", "ANTUSDT.2", "XAUUSDT"]
+    n = len(names)
+    rows = {"contract": np.repeat(names, 3), "day": np.tile(np.arange(first, first + 3), n)}
+    rows["alive"] = np.ones(3 * n, bool)
+    for c in (*market.FIELDS, "px_01", "vol_01", "fund_01"):
+        rows[c] = np.ones(3 * n)
+    pq.write_table(pa.table(rows), tmp_path / "factors" / "perp_daily.parquet")
+    m = market.load(date(2026, 11, 3), frozenset({"XAU", "ANTUSDT.2"}), first=date(2026, 11, 1))
+    assert list(m.names) == ["ANTUSDT"]
+
+
+def test_new_contracts_that_rest_on_weekends_are_pointed_out():
+    m = random_market(60, 4)
+    weekend = np.isin((m.days.astype("datetime64[D]").astype(int) + 3) % 7, (5, 6))
+    rv, alive = np.full(m.px.shape, 0.002), np.ones(m.px.shape, bool)
+    rv[weekend, 1:] = 0.0002
+    alive[:30, 2:] = False
+    m = replace(m, rv=rv, alive=alive)
+    traded = np.ones(m.px.shape, bool)
+    traded[:, 3] = False
+    # C1 is old, C3 is not traded, and C0 moves every day.
+    assert market.resting(m, traded, m.days[20]) == {"C2": 0.32}

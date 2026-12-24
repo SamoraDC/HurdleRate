@@ -13,7 +13,7 @@ import numpy as np
 
 from orpflow import stats
 from orpflow.factors import explain, signals
-from orpflow.factors.market import YEAR, bill_yield, last_day, volume_rank
+from orpflow.factors.market import YEAR, bill_yield, last_day, resting, universe, volume_rank
 from orpflow.factors.portfolio import scores
 from orpflow.factors.premia import factor_returns
 from orpflow.factors.strategies import BOOSTED, STRATEGIES, smooth_views
@@ -129,6 +129,10 @@ def follow(first: date | None = None) -> dict:
         study = plain.varied(**changes) if changes else plain
         out["strategies"][label] = judged(study, CONFIG["evaluation"]["candidates"][0])
     out["watched"] = {name: judged(plain, name) for name in named["watched"]}
+    # Contracts that nobody has looked up yet and that behave like shares.
+    recent = np.datetime64(first) - 31
+    wide = universe(plain.m, 200, CONFIG["universe"]["min_daily_volume"])
+    out["to_check"] = resting(plain.m, wide, recent)
     return out
 
 

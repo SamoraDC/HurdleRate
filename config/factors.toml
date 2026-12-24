@@ -35,6 +35,9 @@ exclude = [
   "TWST", "TXN", "TZA", "UBER", "UNH", "UNITREE", "URNM", "USAR", "USDBRL", "USDC", "USDEX",
   "UVXY", "V", "VKTX", "VRT", "VST", "WDC", "WEN", "WMT", "XAG", "XAU", "XAUT", "XBI", "XIAOMI",
   "XLE", "XOM", "XPD", "XPT", "ZCSH", "ZHIPU", "ZHONGJI", "ZM", "ZS",
+  # Shares under the tickers of coins that had left. Listed in October and November 2026, found on
+  # 24 December before any day of December was looked at. None had been in the universe.
+  "ANTUSDT.2", "MDTUSDT.2", "NUUSDT.2",
 ]
 
 [book]

@@ -31,6 +31,7 @@ FIELDS = (
     "payments",
 )
 YEAR = 365
+WEEKEND = 0.65
 
 
 @dataclass(frozen=True)
@@ -70,7 +71,10 @@ def load(
     first: date = date(2020, 1, 1),
     source: str = "perp",
 ) -> Market:
-    """Read the daily panel up to and including ``last``. Later days never enter memory."""
+    """Read the daily panel up to and including ``last``. Later days never enter memory.
+
+    ``exclude`` holds coins, or single contracts where a ticker has been used twice.
+    """
     path = data_dir() / "factors" / f"{source}_daily.parquet"
     d0, d1 = (int(np.datetime64(d, "D").astype(int)) for d in (first, last))
     h = f"{exec_hour:02d}"
@@ -78,7 +82,7 @@ def load(
     rows = pq.read_table(path, columns=columns, filters=pc.field("day") <= d1)
     contract = np.array(rows.column("contract").to_pylist())
     base = np.array([c.split(".")[0].removesuffix("USDT") for c in contract])
-    keep = ~np.isin(base, sorted(exclude))
+    keep = ~(np.isin(base, sorted(exclude)) | np.isin(contract, sorted(exclude)))
     names, col = np.unique(contract[keep], return_inverse=True)
     day = rows.column("day").to_numpy()[keep]
     start = np.full(len(names), np.iinfo(np.int64).max)
@@ -176,6 +180,25 @@ def universe(m: Market, size: int, floor: float, days: int = 30) -> np.ndarray:
     typical = np.where(m.alive & paid & (typical >= floor), typical, np.nan)
     rank = np.argsort(np.argsort(-np.nan_to_num(typical), axis=1, kind="stable"), axis=1)
     return np.isfinite(typical) & (rank < size)
+
+
+def resting(m: Market, member: np.ndarray, since: np.datetime64) -> dict[str, float]:
+    """Traded contracts that came after ``since`` and hardly move on weekends.
+
+    Shares and commodities give themselves away like that. The number is the movement of a
+    weekend day in units of a weekday. Of the contracts that were left out by hand 95 in a hundred
+    are below ``WEEKEND``, of the coins 4 in a hundred, so what is found here has to be looked up.
+    """
+    weekend = (m.days.astype("datetime64[D]").astype(int) + 3) % 7 >= 5
+    out = {}
+    for j in np.flatnonzero(member.any(axis=0)):
+        here = m.alive[:, j]
+        if m.days[np.argmax(here)] < since:
+            continue
+        rest, work = (np.nanmean(m.rv[here & part, j]) for part in (weekend, ~weekend))
+        if np.sqrt(rest / work) < WEEKEND:
+            out[str(m.names[j])] = round(float(np.sqrt(rest / work)), 2)
+    return out
 
 
 def bill_yield(days: np.ndarray) -> np.ndarray:
