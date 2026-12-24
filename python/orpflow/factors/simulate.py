@@ -53,13 +53,19 @@ class Book:
 
 
 def simulate(
-    m: Market, weights: np.ndarray, costs: Costs, capital: float = 1e6, band: float = 0.0
+    m: Market,
+    weights: np.ndarray,
+    costs: Costs,
+    capital: float = 1e6,
+    band: float = 0.0,
+    least: np.ndarray | None = None,
 ) -> Book:
     """``weights[d]`` uses what is known at the end of day d and is traded on day d + 1.
 
     A contract that has ended is closed at its last price for the fee alone. One that nobody
     trades during the hour keeps its position. A position within ``band`` of its target, as a
-    fraction of the target, is left alone.
+    fraction of the target, is left alone. ``least`` is the smallest order of each contract in
+    dollars: orders are whole multiples of it, but a position can always be closed.
     """
     n_days, n = weights.shape
     parts = ("price", "funding", "fees", "spread", "impact", "turnover", "gross", "net_exposure")
@@ -76,6 +82,8 @@ def simulate(
         want = np.where(m.alive[d], target[d - 1], 0.0)
         close_enough = (want * held > 0) & (np.abs(want - held) <= band * np.abs(want))
         trade = np.where(close_enough, 0.0, np.clip(want - held, -limit, limit))
+        if least is not None:
+            trade = np.where(want == 0, trade, np.round(trade / least) * least)
         size = np.abs(trade)
         open_market = np.where(m.alive[d], size, 0.0)
         fees = 1e-4 * costs.fee * size

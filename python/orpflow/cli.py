@@ -95,6 +95,23 @@ def cmd_factors(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_trials(_: argparse.Namespace) -> int:
+    from orpflow.factors import trials
+
+    trials.write()
+    print(f"wrote {trials.TABLE}")
+    return 0
+
+
+def cmd_evidence(_: argparse.Namespace) -> int:
+    from orpflow.factors import evidence
+
+    out = RESULTS / "factors_evidence.json"
+    out.write_text(json.dumps(evidence.evaluate()) + "\n")
+    print(f"wrote {out}")
+    return 0
+
+
 def cmd_follow(_: argparse.Namespace) -> int:
     from orpflow.factors.suite import follow
 
@@ -104,7 +121,7 @@ def cmd_follow(_: argparse.Namespace) -> int:
         return 1
     (RESULTS / "factors_forward.json").write_text(json.dumps(found) + "\n")
     print(f"{found['first']} to {found['last']}, yearly return above Treasury bills [95%]")
-    for name, s in found["strategies"].items():
+    for name, s in (found["strategies"] | found["watched"]).items():
         a = s["above_bills"]
         print(
             f"{name}: {a['mean']:+.1%} [{a['lo']:+.1%}, {a['hi']:+.1%}], Sharpe {a['sharpe']:.2f}"
@@ -144,6 +161,10 @@ def main(argv: list[str] | None = None) -> int:
     q.add_argument("--split", choices=("dev", "holdout"), default="dev")
     q.add_argument("--again", action="store_true", help="overwrite an existing holdout result")
     q.set_defaults(run=cmd_factors)
+    q = sub.add_parser("trials", help="repeat the whole search of the factor study")
+    q.set_defaults(run=cmd_trials)
+    q = sub.add_parser("evidence", help="try to break the result of the factor study")
+    q.set_defaults(run=cmd_evidence)
     q = sub.add_parser("follow", help="judge the named strategies on the months since the study")
     q.set_defaults(run=cmd_follow)
     q = sub.add_parser("report", help="refresh the tables and figures in the documentation")

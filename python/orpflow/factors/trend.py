@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from orpflow.factors.market import Market, rolling
+from orpflow.factors.market import YEAR, Market, rolling
 from orpflow.factors.signals import lagged
 
 
@@ -33,15 +33,18 @@ def market_trend(m: Market, market: np.ndarray, days: int = 28, least: int = 180
 
 
 def own_trend(
-    m: Market, member: np.ndarray, vol: np.ndarray, size: int, days: int = 28
+    m: Market, member: np.ndarray, vol: np.ndarray, size: int, days: int = 28, soft: bool = False
 ) -> np.ndarray:
     """Long what rose and short what fell over a month, each contract at the same risk.
 
     Time-series momentum of Moskowitz, Ooi and Pedersen (2012) on the ``size`` most traded.
+    ``soft`` takes smaller positions after moves that are small for the contract.
     """
     typical = np.where(member, rolling(m.volume, 30, "median"), np.nan)
     rank = np.argsort(np.argsort(-np.nan_to_num(typical), axis=1, kind="stable"), axis=1)
     use = member & (rank < size) & np.isfinite(vol) & np.isfinite(lagged(m.close, days))
     side = np.sign(m.close / lagged(m.close, days) - 1)
+    if soft:
+        side = np.tanh(np.log(m.close / lagged(m.close, days)) / (vol * np.sqrt(days / YEAR)))
     each = np.divide(1.0, vol, out=np.zeros_like(vol), where=use & (vol > 0))
     return np.where(use, side, 0.0) * each / np.maximum(use.sum(axis=1, keepdims=True), 1)

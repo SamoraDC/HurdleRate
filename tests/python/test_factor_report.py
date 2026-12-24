@@ -4,7 +4,8 @@ import numpy as np
 import pytest
 
 from orpflow.factors import report
-from orpflow.factors.suite import LEANINGS, STRATEGIES, VARIANTS, VARIED
+from orpflow.factors.strategies import STRATEGIES
+from orpflow.factors.suite import LEANINGS, VARIANTS, VARIED
 
 PARTS = ("price", "funding", "fees", "spread", "impact", "turnover")
 

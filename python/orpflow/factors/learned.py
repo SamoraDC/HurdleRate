@@ -10,16 +10,61 @@ week is over, so no fit has seen any part of what it predicts.
 
 from __future__ import annotations
 
+import hashlib
+import os
 from datetime import date
 
 import lightgbm as lgb
 import numpy as np
 
-from orpflow.config import load_toml
+from orpflow.config import data_dir, load_toml
 from orpflow.factors.market import YEAR, Market, rolling
 from orpflow.factors.portfolio import scores
 from orpflow.factors.premia import holding_return
 from orpflow.factors.signals import lagged, near_high, technical
+
+NAMES = tuple(
+    [
+        "return_1",
+        "return_3",
+        "return_7",
+        "return_14",
+        "return_21",
+        "return_28",
+        "return_56",
+        "return_84",
+        "high_7",
+        "volatility_7",
+        "high_28",
+        "volatility_28",
+        "high_84",
+        "volatility_84",
+        "low_28",
+        "technical",
+        "max_7",
+        "max_28",
+        "skew_28",
+        "funding_1",
+        "funding_7",
+        "funding_28",
+        "funding_change",
+        "flow_1",
+        "flow_3",
+        "flow_7",
+        "flow_28",
+        "flow_change",
+        "spot_flow_7",
+        "spot_flow_28",
+        "spot_share",
+        "volume",
+        "volume_1",
+        "volume_7",
+        "illiquidity",
+        "trade_size",
+        "beta",
+        "age",
+    ]
+)
 
 
 def _imbalance(m: Market, days: int, usual: np.ndarray) -> np.ndarray:
@@ -98,13 +143,19 @@ def target(
     return out
 
 
-def predict(x: np.ndarray, y: np.ndarray, member: np.ndarray, days: np.ndarray) -> np.ndarray:
-    """Forecasts of ``y`` from [day, contract, feature] ``x``, each from a fit on the past."""
-    cfg = load_toml("factors.toml")["learned"]
-    # One thread each, because the study fits several models at once. The forecasts are the
-    # same with any number of threads.
-    fixed = {"objective": "regression", "deterministic": True, "force_row_wise": True}
-    params = cfg["trees"] | fixed | {"verbose": -1, "num_threads": 1}
+def predict(
+    x: np.ndarray, y: np.ndarray, member: np.ndarray, days: np.ndarray, **changes
+) -> np.ndarray:
+    """Forecasts of ``y`` from [day, contract, feature] ``x``, each from a fit on the past.
+
+    ``changes`` replace settings of the model, for robustness checks. ``window_days`` makes it
+    forget what is older, and ``penalty`` puts a linear model in the place of the trees.
+    """
+    cfg = load_toml("factors.toml")["learned"] | {"window_days": None, "penalty": None}
+    trees = {k: changes.pop(k, v) for k, v in cfg["trees"].items()}
+    if unknown := set(changes) - set(cfg):
+        raise ValueError(f"unknown settings: {sorted(unknown)}")
+    cfg |= changes
     x = np.nan_to_num(x)
     out = np.full(y.shape, np.nan)
     begin, start = (
@@ -112,13 +163,55 @@ def predict(x: np.ndarray, y: np.ndarray, member: np.ndarray, days: np.ndarray) 
         for k in ("first_fit_day", "first_forecast")
     )
     for t in range(start, len(days), cfg["refit_days"]):
-        past = slice(begin, t - cfg["horizon_days"])  # the target of the day before is complete
-        use = np.isfinite(y[past]) & member[past]
-        data, ahead = lgb.Dataset(x[past][use], y[past][use]), slice(t, t + cfg["refit_days"])
-        now = member[ahead]
-        votes = [
-            lgb.train(params | {"seed": seed}, data, cfg["rounds"]).predict(x[ahead][now])
-            for seed in range(cfg["seeds"])
-        ]
-        out[ahead][now] = np.mean(votes, axis=0)
+        end = t - cfg["horizon_days"]  # the target of the day before is complete
+        past = slice(max(begin, end - cfg["window_days"]) if cfg["window_days"] else begin, end)
+        ahead = slice(t, t + cfg["refit_days"])
+        use, now = np.isfinite(y[past]) & member[past], member[ahead]
+        known = x[past][use], y[past][use], x[ahead][now]
+        if cfg["penalty"] is None:
+            seeds = cfg["seeds"] if isinstance(cfg["seeds"], tuple) else range(cfg["seeds"])
+            out[ahead][now] = fitted(*known, trees, cfg["rounds"], tuple(seeds))
+        else:
+            out[ahead][now] = _ridge(*known, cfg["penalty"])
     return out
+
+
+def fitted(
+    x: np.ndarray,
+    y: np.ndarray,
+    ahead: np.ndarray,
+    trees: dict,
+    rounds: int,
+    seeds: tuple[int, ...],
+) -> np.ndarray:
+    """Forecast for the rows ``ahead``, the average of one fit for each seed.
+
+    Kept on disk under a hash of everything it depends on, the data included, so that a second
+    run is quick and a changed input can never meet an old fit.
+    """
+    # One thread each, because the study fits several models at once. The forecasts are the
+    # same with any number of threads.
+    fixed = {"objective": "regression", "deterministic": True, "force_row_wise": True}
+    params = trees | fixed | {"verbose": -1, "num_threads": 1}
+    key = hashlib.blake2b(digest_size=16)
+    key.update(repr((sorted(params.items()), rounds, seeds, lgb.__version__)).encode())
+    for a in (x, y, ahead):
+        key.update(repr((a.shape, a.dtype.str)).encode() + np.ascontiguousarray(a).tobytes())
+    kept = data_dir() / "factors" / "fits" / f"{key.hexdigest()}.npy"
+    if kept.exists():
+        return np.load(kept)
+    data = lgb.Dataset(x, y)
+    votes = [lgb.train(params | {"seed": k}, data, rounds).predict(ahead) for k in seeds]
+    out = np.mean(votes, axis=0)
+    if kept.parent.parent.exists():
+        kept.parent.mkdir(exist_ok=True)
+        draft = kept.with_suffix(f".{os.getpid()}.npy")
+        np.save(draft, out)
+        os.replace(draft, kept)
+    return out
+
+
+def _ridge(x: np.ndarray, y: np.ndarray, ahead: np.ndarray, penalty: float) -> np.ndarray:
+    x = x.astype(float)
+    square = x.T @ x + penalty * len(y) * np.eye(x.shape[1])
+    return ahead @ np.linalg.solve(square, x.T @ y)

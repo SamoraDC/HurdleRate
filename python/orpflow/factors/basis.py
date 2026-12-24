@@ -73,6 +73,7 @@ def cash_and_carry(
     perp_costs: Costs,
     spot_costs: Costs,
     capital: float,
+    least: np.ndarray | None = None,
 ) -> tuple[Book, Book]:
     """Results of the short perpetuals and of the coins, on the same capital.
 
@@ -84,7 +85,7 @@ def cash_and_carry(
     w[:-1][~spot.alive[1:]] = 0.0
     thinner = np.minimum(perp.px_volume, spot.px_volume)
     together = replace(perp, px_volume=np.where(spot.alive, thinner, perp.px_volume))
-    short = simulate(together, -w, perp_costs, capital, rule.band)
+    short = simulate(together, -w, perp_costs, capital, rule.band, least)
     follow = np.zeros_like(w)
     follow[:-1] = -short.holdings[1:]
     return short, simulate(spot, follow, spot_costs, capital)

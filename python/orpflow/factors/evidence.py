@@ -1,0 +1,175 @@
+"""Attempts to break the result: what the learned model finds when there is nothing to find.
+
+* **Placebos.** The model is fitted on a shuffled target. Whatever it earns then comes from the
+  machinery, such as a universe that knows the future, and not from the features.
+* **Cross-validation.** The model is fitted on some parts of the history and judged on the others,
+  for every choice of parts (combinatorial purged cross-validation, Lopez de Prado, 2018).
+* **Delays.** The same positions, taken days later. What is really known about the next week fades
+  slowly. What leaked from the next day is gone at once.
+* **Accounts.** The same strategies with less money, where the exchange's smallest order matters.
+"""
+
+from __future__ import annotations
+
+from concurrent.futures import ProcessPoolExecutor
+from datetime import date
+from itertools import combinations, pairwise, product
+from multiprocessing import get_context
+
+import numpy as np
+
+from orpflow import stats
+from orpflow.factors import learned
+from orpflow.factors.market import YEAR, bill_yield
+from orpflow.factors.strategies import BOOSTED, STRATEGIES
+from orpflow.factors.study import CONFIG, Result, Study
+
+CHECKS, ACCOUNTS = CONFIG["evidence"], CONFIG["accounts"]
+WORKERS = 4
+DELAYED = ("blend/boosted", "model/boosted", "factor/taker_flow", "trend/horizons")
+FUNDED = (*DELAYED, "fundamental/composite", "factor/momentum")
+
+
+def ratios(r: Result, days: np.ndarray, use: np.ndarray | None = None) -> dict[str, float]:
+    """Sharpe ratios before trading costs, and after all costs above Treasury bills."""
+    use = np.arange(len(days)) >= r.first if use is None else use
+    before = (r.part("price") + r.part("funding"))[use]
+    after = (r.net - bill_yield(days) / YEAR)[use]
+    return {"before": round(stats.sharpe(before), 3), "after": round(stats.sharpe(after), 3)}
+
+
+def shuffled(y: np.ndarray, seed: int) -> np.ndarray:
+    """The same values on every day, handed to other contracts."""
+    rng, out = np.random.default_rng(seed), y.copy()
+    for row in out:
+        known = np.flatnonzero(np.isfinite(row))
+        row[known] = row[rng.permutation(known)]
+    return out
+
+
+def parts(first: int, last: int) -> list[slice]:
+    """The history from row ``first`` to ``last``, cut into the parts of the cross-validation."""
+    edges = np.linspace(first, last, CHECKS["groups"] + 1).round().astype(int)
+    return [slice(a, b) for a, b in pairwise(edges)]
+
+
+def seen(groups: list[slice], left_out: tuple[int, ...], rows: int) -> np.ndarray:
+    """Days that a fit may use: none whose week touches a part that was left out.
+
+    The target of a day runs over the following ``horizon + 1`` days. After a part that was left
+    out, ``gap_days`` more are dropped, because features look back.
+    """
+    week = CONFIG["learned"]["horizon_days"] + 1
+    use = np.zeros(rows, bool)
+    use[groups[0].start : groups[-1].stop] = True
+    for k in left_out:
+        use[max(groups[k].start - week, 0) : groups[k].stop + week + CHECKS["gap_days"]] = False
+    return use
+
+
+def paths(forecasts: dict[tuple[int, ...], np.ndarray], groups: list[slice]) -> list[np.ndarray]:
+    """Forecasts for the whole history, put together from fits that did not see each part.
+
+    Each part was left out several times. The first path takes the first forecast of every part,
+    the second path the second, and so on.
+    """
+    count = sum(0 in pick for pick in forecasts)
+    out = [np.full(next(iter(forecasts.values())).shape, np.nan) for _ in range(count)]
+    for g, rows in enumerate(groups):
+        for path, pick in zip(out, (p for p in forecasts if g in p), strict=True):
+            path[rows] = forecasts[pick][rows]
+    return out
+
+
+def _begin(last: date) -> None:
+    global _study
+    _study = Study(last)
+
+
+def _placebo(seed: int) -> dict[str, float]:
+    s = _study
+    y = shuffled(s.next_week, seed)
+    view = learned.predict(s.exposures[1], y, s.member, s.m.days, seeds=(seed,))
+    return ratios(Result((s.book(view),)), s.m.days)
+
+
+def _groups(s: Study) -> list[slice]:
+    first = np.datetime64(CONFIG["learned"]["first_fit_day"])
+    return parts(int(np.searchsorted(s.m.days, first)), len(s.m.days))
+
+
+def _left_out(pick: tuple[int, ...]) -> np.ndarray:
+    """Forecasts for the parts in ``pick`` from a fit on the others."""
+    s, cfg = _study, CONFIG["learned"]
+    x, y, groups = np.nan_to_num(s.exposures[1]), s.next_week, _groups(s)
+    use = seen(groups, pick, len(y))[:, None] & np.isfinite(y) & s.member
+    out = np.full(y.shape, np.nan, np.float32)
+    ahead = np.zeros(y.shape, bool)
+    for k in pick:
+        ahead[groups[k]] = s.member[groups[k]]
+    out[ahead] = learned.fitted(
+        x[use], y[use], x[ahead], cfg["trees"], cfg["rounds"], tuple(range(cfg["seeds"]))
+    )
+    return out
+
+
+def _path(view: np.ndarray) -> dict[str, float]:
+    return ratios(Result((_study.book(view),)), _study.m.days)
+
+
+def _split(job: tuple[tuple[int, ...], np.ndarray]) -> dict[str, float]:
+    """Result on the parts that one fit did not see, once the book is fully invested."""
+    pick, view = job
+    use, wait = np.zeros(len(view), bool), _study.setup.holding_days
+    for k in pick:
+        rows = _groups(_study)[k]
+        use[rows.start + wait : rows.stop] = True
+    return ratios(Result((_study.book(view),)), _study.m.days, use)
+
+
+def _walk_forward(_: None) -> dict[str, float]:
+    return ratios(BOOSTED(_study), _study.m.days)
+
+
+def _delayed(job: tuple[str, int]) -> dict[str, float]:
+    name, days = job
+    return ratios(STRATEGIES[name](_study.varied(delay_days=days)), _study.m.days)
+
+
+def _account(job: tuple[str, float, int]) -> dict:
+    """Daily net returns of an account, with ``times`` the usual positions."""
+    name, capital, times = job
+    r = STRATEGIES[name](_study.varied(capital=capital * times, whole_orders=True))
+    keep = np.arange(len(_study.m.days)) >= r.first
+    keep &= _study.m.days >= np.datetime64(CONFIG["sample"]["dev"])
+    return {
+        "first": str(_study.m.days[keep][0]),
+        "net_bps": [round(float(v) * 1e4 * times, 2) for v in r.net[keep]],
+        "gross_exposure": round(float(r.part("gross")[keep].mean()) * times, 3),
+        "largest_exposure": round(float(r.part("gross")[keep].max()) * times, 3),
+    }
+
+
+def evaluate(last: date | None = None) -> dict:
+    last = last or date.fromisoformat(CONFIG["sample"]["holdout_last"])
+    delays = list(product(DELAYED, CHECKS["delays"]))
+    funded = [(n, c, 1) for n, c in product(FUNDED, ACCOUNTS["capitals"])]
+    funded += [("blend/boosted", c, 2) for c in ACCOUNTS["capitals"]]
+    picks = list(combinations(range(CHECKS["groups"]), CHECKS["left_out"]))
+    with ProcessPoolExecutor(WORKERS, get_context("spawn"), _begin, (last,)) as pool:
+        late = list(pool.map(_delayed, delays))
+        accounts = list(pool.map(_account, funded))
+        forecasts = dict(zip(picks, pool.map(_left_out, picks), strict=True))
+        whole = paths(forecasts, _groups(Study(last)))
+        out = {"last": str(last), "model": pool.submit(_walk_forward, None).result()}
+        apart, each = pool.map(_path, whole), pool.map(_split, forecasts.items())
+        out["cross_validation"] = {"paths": list(apart), "splits": list(each)}
+        out["placebos"] = list(pool.map(_placebo, range(CHECKS["placebos"])))
+    out["delays"] = {n: {} for n in DELAYED}
+    for (name, days), found in zip(delays, late, strict=True):
+        out["delays"][name][str(days)] = found
+    out["accounts"] = [
+        {"strategy": n, "capital": c, "times": t} | found
+        for (n, c, t), found in zip(funded, accounts, strict=True)
+    ]
+    return out

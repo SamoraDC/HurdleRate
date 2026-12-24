@@ -59,6 +59,31 @@ max_overfitting = 0.2
 # primary in both periods, but it was only a check of the first, so new months have to confirm it.
 first = "2026-12-01"
 strategies = { "100 contracts" = {}, "200 contracts" = { size = 200 } }
+# Shown next to them since 24 December 2026, to see which part of the blend holds.
+watched = [
+  "model/boosted", "model/walk_forward", "factor/taker_flow", "trend/horizons",
+  "fundamental/composite", "factor/momentum",
+]
+
+# How sure can we be? Written down on 24 December 2026, before any of it was computed. By then the
+# holdout had been opened, so nothing found here can be better than a candidate for new months.
+[evidence]
+placebos = 40              # learned models that are fitted on a shuffled target
+groups = 10                # parts of the history in the cross-validation of the learned model
+left_out = 2               # parts that a fit does not see
+gap_days = 28              # and days after each of them that it does not see either
+delays = [0, 1, 2, 3, 5, 7, 14]
+
+[accounts]
+capitals = [1e4, 1e5, 5e5, 1e6]
+# Dollars. Announced by Binance on 2 November 2023; not known to be the same today.
+smallest_order = { BTCUSDT = 100, ETHUSDT = 20, other = 5 }
+
+[allocation]               # a machine that decides each month from past results alone
+history_days = 365         # that a family needs before it can be chosen
+target_volatility = 0.15   # limits of the version that looks for the largest gain
+max_share = 2.0
+switching_cost = 0.003     # of the capital that moves from one family to another
 
 [learned]                  # boosted trees; one configuration, chosen before the first run
 first_fit_day = "2020-07-01"

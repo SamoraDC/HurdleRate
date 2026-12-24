@@ -10,7 +10,9 @@ from test_factors import make_market
 
 from orpflow.factors import fundamentals, learned
 from orpflow.factors.premia import holding_return
-from orpflow.factors.suite import STRATEGIES, VARIED, Study, mean_known
+from orpflow.factors.strategies import STRATEGIES
+from orpflow.factors.study import Study, mean_known
+from orpflow.factors.suite import VARIED
 
 DAY = np.timedelta64(1, "D")
 
@@ -76,7 +78,7 @@ def test_features_do_not_change_when_the_future_does():
     member, beta = np.ones(m.px.shape, bool), np.ones(m.px.shape)
     a = learned.features(m, spot, member, beta)
     b = learned.features(disturbed(m), disturbed(spot), member, beta)
-    assert len(a) == 38
+    assert tuple(a) == learned.NAMES and len(a) == 38
     for name in a:
         assert np.array_equal(a[name][:cut], b[name][:cut], equal_nan=True), name
 

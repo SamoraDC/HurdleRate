@@ -1,0 +1,316 @@
+"""Tables about how far the results of the factor study can be trusted, and what they are worth.
+
+Made from four published files: the results of the two splits, the daily returns of all trials,
+and the attempts to break the result.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from functools import cached_property
+
+import numpy as np
+
+from orpflow import stats
+from orpflow.factors import allocate, trials
+from orpflow.factors.confidence import Search, Verdict, Whole, bills, judge, search, whole
+from orpflow.factors.report import NAMES, RESULTS, SPLITS, YEAR, FactorResults, _interval, _percent
+from orpflow.performance import figures, next_year
+
+FILE = RESULTS / "factors_evidence.json"
+JUDGED = (
+    "blend/boosted",
+    "model/boosted",
+    "model/walk_forward",
+    "factor/taker_flow",
+    "trend/horizons",
+    "fundamental/composite",
+    "factor/momentum",
+)
+SHORT = {
+    "blend/boosted": "Blend",
+    "model/boosted": "Learned model",
+    "model/walk_forward": "Linear model",
+    "model/composite": "Plain average",
+    "factor/taker_flow": "Buying pressure",
+    "trend/horizons": "Trends",
+    "fundamental/composite": "Fundamentals",
+    "factor/momentum": "Momentum",
+    "factor/carry": "Low funding",
+    "carry/ten_coins": "Carry trade",
+    "reversal/week": "Mean reversion",
+}
+RULES = {
+    "Equal parts of every family that has earned something": allocate.winners,
+    "The largest gain within the limits on risk": allocate.largest_gain,
+    "The best single configuration so far": allocate.best_so_far,
+}
+
+
+@dataclass(frozen=True)
+class Evidence:
+    """The published files, and what several tables compute from them."""
+
+    results: FactorResults
+    checks: dict
+
+    @cached_property
+    def search(self) -> Search:
+        return search(self.results)
+
+    @cached_property
+    def verdicts(self) -> dict[str, Verdict]:
+        return judge(self.results, self.search)
+
+    @cached_property
+    def whole(self) -> Whole:
+        return whole(self.search)
+
+    @cached_property
+    def machines(self) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+        """Daily net returns and shares of each rule that knows only the past."""
+        days, families = trials.read()
+        paid = bills(self.results, days)
+        net = allocate.by_family(families)[1]
+        every = np.column_stack([x for found in families.values() for x in found.values()])
+        return {
+            label: allocate.follow(every if rule is allocate.best_so_far else net, paid, days, rule)
+            for label, rule in RULES.items()
+        }
+
+    def account(self, name: str, capital: float, times: int = 1) -> tuple[np.ndarray, np.ndarray]:
+        """Days and daily net returns of an account of this size."""
+        for a in self.checks["accounts"]:
+            if (a["strategy"], a["capital"], a["times"]) == (name, capital, times):
+                x = np.array(a["net_bps"]) / 1e4
+                return np.datetime64(a["first"]) + np.arange(len(x)), x
+        raise KeyError((name, capital, times))
+
+
+def load(results: FactorResults | None) -> Evidence | None:
+    if results is None or not FILE.exists() or not trials.TABLE.exists():
+        return None
+    return Evidence(results, json.loads(FILE.read_text()))
+
+
+def confidence_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
+    header = [
+        "",
+        "settings tried",
+        "PBO",
+        "picked one loses",
+        "Sharpe, dev",
+        "DSR",
+        "Sharpe, holdout",
+        "p, dev",
+        "p, holdout",
+        "p, both",
+    ]
+    rows = []
+    for name in SHORT:
+        v = e.verdicts[name]
+        cells = [str(v.trials), f"{v.dev.overfitting:.2f}", f"{v.dev.loss:.2f}"]
+        cells += [f"{v.sharpe['dev']:.2f}", f"{v.deflated:.2f}", f"{v.sharpe['holdout']:.2f}"]
+        cells += [f"{p:.3f}" for p in (v.p_dev, v.p_holdout, v.p_both)]
+        rows.append([SHORT[name], *cells])
+    return header, rows
+
+
+def search_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
+    w = e.whole
+    return ["the whole search", ""], [
+        ["Configurations", str(w.trials)],
+        ["Groups of them that really differ", str(w.independent)],
+        ["PBO, development", f"{w.dev.overfitting:.2f}"],
+        ["PBO, all six years", f"{w.whole.overfitting:.2f}"],
+        ["The best of one half of the days loses on the other half", f"{w.whole.loss:.2f}"],
+        [
+            "Its Sharpe ratio where it was picked, and on the other half",
+            f"{w.whole.inside:.2f}, {w.whole.outside:.2f}",
+        ],
+        [
+            "Rank correlation of Sharpe ratios, development with holdout",
+            f"{w.persistence:.2f}",
+        ],
+        ["Holdout Sharpe ratio for each point in development", f"{w.slope:.2f}"],
+    ]
+
+
+def _figures(e: Evidence, split: str, name: str) -> dict[str, float]:
+    days, net = e.results.net(split, name)
+    return figures(net, bills(e.results, days), days)
+
+
+FIGURES = {
+    "Net return, a year": ("return", "%"),
+    "Volatility, a year": ("volatility", "%"),
+    "Sharpe ratio, above bills": ("sharpe", ""),
+    "Sortino ratio, above bills": ("sortino", ""),
+    "Calmar ratio": ("calmar", ""),
+    "Largest fall": ("max_drawdown", "-%"),
+    "Longest time below a high, days": ("longest_wait", "d"),
+    "Worst month": ("worst_month", "%"),
+    "Best month": ("best_month", "%"),
+    "Months with a gain": ("months_up", "0%"),
+    "One day in twenty loses more than": ("var_95", "2%"),
+    "and then on average": ("cvar_95", "2%"),
+    "Gains for each dollar lost": ("profit_factor", ""),
+    "Skewness": ("skew", ""),
+    "Kurtosis (3 is normal)": ("kurtosis", "1"),
+}
+
+
+def _cell(x: float, how: str) -> str:
+    match how:
+        case "%":
+            return _percent(x)
+        case "-%":
+            return _percent(-x)
+        case "0%":
+            return f"{100 * x:.0f}%"
+        case "2%":
+            return f"{100 * x:.2f}%"
+        case "d":
+            return f"{x:.0f}"
+        case "1":
+            return f"{x:.1f}"
+        case _:
+            return f"{x:.2f}"
+
+
+def figure_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
+    found = {(n, s): _figures(e, s, n) for n in JUDGED for s in SPLITS}
+    header = ["dev / holdout", *(SHORT[n] for n in JUDGED)]
+    rows = [
+        [label, *(" / ".join(_cell(found[n, s][key], how) for s in SPLITS) for n in JUDGED)]
+        for label, (key, how) in FIGURES.items()
+    ]
+    return header, rows
+
+
+def _dollars(x: float) -> str:
+    sign = "\u2212" if x < 0 else "+"
+    return f"{sign}${abs(x):,.0f}"
+
+
+def account_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
+    """Average gain a year in the holdout, and the largest fall."""
+    border = e.search.border
+    capitals = sorted({a["capital"] for a in e.checks["accounts"]})
+    header = ["holdout: gain a year (largest fall)", *(f"${c:,.0f}" for c in capitals)]
+    held = dict.fromkeys((a["strategy"], a["times"]) for a in e.checks["accounts"])
+    rows = []
+    for name, times in sorted(held, key=lambda k: (k[0] != "blend/boosted", k[1])):
+        cells = []
+        for c in capitals:
+            days, x = e.account(name, c, times)
+            f = figures(x[days >= border], np.zeros((days >= border).sum()), days[days >= border])
+            cells.append(f"{_dollars(c * f['return'])} ({_dollars(-c * f['max_drawdown'])})")
+        rows.append([SHORT[name] + (", positions twice as large" if times > 1 else ""), *cells])
+    return header, rows
+
+
+def calendar_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
+    """Gain of the blend in each calendar year, by the size of the account."""
+    capitals = sorted({a["capital"] for a in e.checks["accounts"]})
+    header = ["blend, gain in dollars", *(f"${c:,.0f}" for c in capitals)]
+    found = {c: e.account("blend/boosted", c) for c in capitals}
+    days = found[capitals[0]][0]
+    years = days.astype("datetime64[Y]").astype(int) + 1970
+    rows = []
+    for y in np.unique(years):
+        part = days[years == y]
+        full = (part[0].astype(object).month, part[-1].astype(object).month) == (1, 12)
+        label = (
+            str(y) if full else f"{y}, {part[0].astype(object):%B} to {part[-1].astype(object):%B}"
+        )
+        rows.append([label, *(_dollars(c * found[c][1][years == y].sum()) for c in capitals)])
+    rows.append(["Sum", *(_dollars(c * found[c][1].sum()) for c in capitals)])
+    return header, rows
+
+
+def outlook_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
+    """A year drawn from the holdout, for 100,000 dollars."""
+    capital = 1e5
+    header = [
+        "twelve months, $100,000",
+        "one case in twenty is worse",
+        "middle",
+        "one in twenty is better",
+        "loses money",
+        "largest fall, typical (bad)",
+    ]
+    rows = []
+    for times, label in ((1, "Blend"), (2, "Blend, positions twice as large")):
+        days, x = e.account("blend/boosted", capital, times)
+        use = days >= e.search.border
+        gain = (x[use] - bills(e.results, days[use])).mean() * YEAR
+        for less, what in ((0.0, "as in the holdout"), (gain / 2, "half of the gain above bills")):
+            y = next_year(x[use], less)
+            cells = [_dollars(capital * y[k]) for k in ("low", "middle", "high")]
+            falls = f"{_dollars(-capital * y['fall'])} ({_dollars(-capital * y['bad_fall'])})"
+            rows.append([f"{label}, {what}", *cells, f"{100 * y['loses']:.0f}%", falls])
+    return header, rows
+
+
+def machine_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
+    """What a machine without hindsight would have made of the same search."""
+    days, paid = e.search.days, bills(e.results, e.search.days)
+    header = ["", "net, a year", "above bills [95%]", "Sharpe", "largest fall", "Sharpe, holdout"]
+    rows = []
+    for label, (net, _) in e.machines.items():
+        use = np.isfinite(net)
+        f = figures(net[use], paid[use], days[use])
+        late = use & (days >= e.search.border)
+        cells = [_percent(f["return"]), _interval((net - paid)[use]), f"{f['sharpe']:.2f}"]
+        cells += [_percent(-f["max_drawdown"]), f"{stats.sharpe((net - paid)[late]):.2f}"]
+        rows.append([label, *cells])
+    return header, rows
+
+
+def attempt_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
+    """The learned model when there is nothing to learn, and on data it did not see."""
+    c = e.checks
+    header = ["learned model, 2021 to 2026", "Sharpe before trading costs", "after all costs"]
+
+    def spread(found: list[dict]) -> list[str]:
+        out = []
+        for k in ("before", "after"):
+            x = np.array([f[k] for f in found])
+            out.append(f"{np.median(x):.2f} [{x.min():.2f}, {x.max():.2f}]")
+        return out
+
+    parts = c["cross_validation"]
+    return header, [
+        ["As traded: fitted on the past", *(f"{c['model'][k]:.2f}" for k in ("before", "after"))],
+        [f"{len(parts['paths'])} histories put together from other fits", *spread(parts["paths"])],
+        [f"{len(parts['splits'])} pairs of periods that were left out", *spread(parts["splits"])],
+        [f"{len(c['placebos'])} models fitted on a shuffled target", *spread(c["placebos"])],
+    ]
+
+
+def delay_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
+    found = e.checks["delays"]
+    delays = list(next(iter(found.values())))
+    header = [
+        "Sharpe ratio, traded later by",
+        *("on time" if d == "0" else f"{d} days" for d in delays),
+    ]
+    header = [h.replace("1 days", "1 day") if h == "1 days" else h for h in header]
+    rows = [[SHORT[n], *(f"{found[n][d]['after']:.2f}" for d in delays)] for n in found]
+    return header, rows
+
+
+ROWS = {
+    "factor_confidence": confidence_rows,
+    "factor_search": search_rows,
+    "factor_figures": figure_rows,
+    "factor_machines": machine_rows,
+    "factor_attempts": attempt_rows,
+    "factor_delays": delay_rows,
+    "factor_accounts": account_rows,
+    "factor_calendar": calendar_rows,
+    "factor_outlook": outlook_rows,
+}
+assert set(SHORT) == set(trials.REGISTERED) and set(SHORT) <= set(NAMES)
