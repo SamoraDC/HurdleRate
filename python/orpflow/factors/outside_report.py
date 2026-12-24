@@ -61,8 +61,8 @@ def bybit_rows(o: Outside) -> tuple[list[str], list[list[str]]]:
         ["Confidence that it earns anything", "", _sure(b["earns"])],
         ["Worth less than the other, a year [95%]", "", _interval(less)],
         ["Confidence that it is worth less", "", _sure(b["worth_less"])],
-        ["Correlation of the two signals, by day", "", f"{b['signals_alike']:.2f}"],
-        ["Correlation of the daily results", "", f"{b['results_alike']:.2f}"],
+        ["Correlation of the two signals, by day", "", f"{b['signals_alike']:.3f}"],
+        ["Correlation of the daily results", "", f"{b['results_alike']:.3f}"],
         ["Contracts a day, of 100", *[f"{b['contracts']:.0f}"] * 2],
     ]
     return header, rows

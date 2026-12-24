@@ -991,8 +991,8 @@ nothing says that it is worth less.
 | Confidence that it earns anything |  | above 99.9% |
 | Worth less than the other, a year [95%] |  | −8.3% [−19, +2] |
 | Confidence that it is worth less |  | 5.9% |
-| Correlation of the two signals, by day |  | 0.56 |
-| Correlation of the daily results |  | 0.69 |
+| Correlation of the two signals, by day |  | 0.565 |
+| Correlation of the daily results |  | 0.686 |
 | Contracts a day, of 100 | 91 | 91 |
 <!-- /RESULT -->
 
