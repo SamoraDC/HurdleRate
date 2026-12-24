@@ -1,6 +1,8 @@
 """Buying pressure from another exchange: what is read, what is matched, and what is compared."""
 
 import gzip
+import http.client
+import io
 from datetime import date
 from types import SimpleNamespace
 
@@ -38,6 +40,29 @@ def test_a_day_is_added_up_by_the_side_of_the_taker():
 def test_trades_of_another_day_are_an_error(t):
     with pytest.raises(ValueError, match="another day"):
         bybit.day_totals(a_file((t, "Buy", 1.0, 1.0)), DAY)
+
+
+def test_a_reply_that_is_cut_short_is_asked_for_again(monkeypatch):
+    class Reply(io.BytesIO):
+        def __init__(self, body=b""):
+            super().__init__(body)
+            self.headers = {"Content-Length": "4"}
+
+    class Broken(Reply):
+        def read(self, *_):
+            raise http.client.IncompleteRead(b"ab", 2)
+
+    replies = [Broken(), Reply(b"ab"), ConnectionResetError(), Reply(b"abcd")]
+
+    def urlopen(*_, **__):
+        reply = replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    monkeypatch.setattr(bybit.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(bybit.time, "sleep", lambda _: None)
+    assert bybit._get("https://example.com/a") == b"abcd" and not replies
 
 
 def test_names_mean_the_coin_and_not_the_unit():

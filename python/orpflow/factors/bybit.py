@@ -7,6 +7,7 @@ every trade in its public archive. Of the trades one line per contract and day i
 
 from __future__ import annotations
 
+import http.client
 import json
 import re
 import time
@@ -54,7 +55,7 @@ def _get(url: str, attempts: int = 5) -> bytes:
         except urllib.error.HTTPError as e:
             if e.code == 404:
                 raise
-        except OSError:
+        except (OSError, http.client.HTTPException):  # the latter when a reply is cut short
             pass
         time.sleep(2**k)
     raise OSError(f"cannot read {url}")

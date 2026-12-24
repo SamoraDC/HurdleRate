@@ -934,6 +934,8 @@ best bid and ask, on the average of the hour and of buying and selling. The mode
 orders cost on the same nights. For that the volume and the volatility of December are read, but no
 strategy is computed on a day of December before January.
 
+The code was tried out on 24 December with 90 seconds of books at 19:19 UTC. They do not count.
+
 **What counts.** Fee, spread and impact as measured, over the same as modelled, all nights together, for
 each of the two versions. If the larger of the two numbers is above one, `cost_scale` is raised to it,
 rounded up to the next 0.05.
