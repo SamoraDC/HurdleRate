@@ -127,6 +127,7 @@ number, by module of `python/orpflow/factors`:
 6. `trials` repeats the whole search, `evidence` tries to break the learned model, `bias` makes the
    usual mistakes on purpose, and `allocate` decides from past results alone. `confidence` judges
    each strategy against all of that, and `evidence_report` writes it down.
+7. `decide` says when the strategies named for new months count as approved or rejected.
 
 Fits of the learned model are kept in `data/factors/fits` under a hash of everything they depend on, the
 data included. Deleting them costs time and changes nothing.
@@ -142,6 +143,7 @@ data included. Deleting them costs time and changes nothing.
 | The measures of overfitting know noise from skill, on tables where the truth is known | `test_snooping.py` |
 | Among made-up strategies only the one that earns something is believed | `test_factor_evidence.py` |
 | The machine that allocates, and the cross-validation, see nothing they should not | `test_factor_evidence.py` |
+| New months are decided on four dates only, and what is decided stays | `test_factor_decide.py` |
 
 ## The live service
 

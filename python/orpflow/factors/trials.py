@@ -259,6 +259,11 @@ REGISTERED = {
 
 
 NOTICED_LATER = "blend/200 contracts"
+# The two versions that new months will decide about, by their names in the configuration.
+PUBLISHED = {
+    "100 contracts": REGISTERED["blend/boosted"],
+    "200 contracts": REGISTERED[NOTICED_LATER],
+}
 
 
 def _begin(last: date) -> None:

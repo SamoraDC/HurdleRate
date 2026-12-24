@@ -12,7 +12,8 @@ from datetime import date, timedelta
 import numpy as np
 
 from orpflow import stats
-from orpflow.factors import explain, signals
+from orpflow.factors import explain, signals, trials
+from orpflow.factors.decide import decide
 from orpflow.factors.market import YEAR, bill_yield, last_day, resting, universe, volume_rank
 from orpflow.factors.portfolio import scores
 from orpflow.factors.premia import factor_returns
@@ -113,27 +114,49 @@ def evaluate(split: str) -> dict:
 
 def follow(first: date | None = None) -> dict:
     """The strategies named for the months after the holdout, as far as the data go."""
-    named = CONFIG["forward"]
+    named, scale = CONFIG["forward"], CONFIG["decision"]["cost_scale"]
     first = first or date.fromisoformat(named["first"])
     last = last_day()
-    out = {"first": str(first), "last": str(last), "strategies": {}, "watched": {}}
+    out = {"first": str(first), "last": str(last), "cost_scale": scale}
+    out |= {"strategies": {}, "watched": {}, "changed_bps": {}}
     if last <= first:
         return out
 
-    def judged(study: Study, name: str) -> dict:
-        result, days = STRATEGIES[name](study), study.m.days
+    def judged(result: Result, days: np.ndarray) -> dict:
         return summary(result, days, first) | {"above_bills": _in_short(result, days, first)}
 
-    plain = Study(last)
+    plain, primary = Study(last), CONFIG["evaluation"]["candidates"][0]
+    days = plain.m.days
     for label, changes in named["strategies"].items():
         study = plain.varied(**changes) if changes else plain
-        out["strategies"][label] = judged(study, CONFIG["evaluation"]["candidates"][0])
-    out["watched"] = {name: judged(plain, name) for name in named["watched"]}
+        out["changed_bps"][label] = _changed(
+            STRATEGIES[primary](study), days, trials.PUBLISHED[label]
+        )
+        result = STRATEGIES[primary](study.varied(cost_scale=scale))
+        new = days >= np.datetime64(first)
+        verdict = decide(result.net[new], (result.net - bill_yield(days) / YEAR)[new], first)
+        out["strategies"][label] = judged(result, days) | {
+            "decision": {"state": verdict.state, "day": str(verdict.day), "why": verdict.why}
+        }
+    dearer = plain.varied(cost_scale=scale)
+    out["watched"] = {n: judged(STRATEGIES[n](dearer), days) for n in named["watched"]}
     # Contracts that nobody has looked up yet and that behave like shares.
     recent = np.datetime64(first) - 31
     wide = universe(plain.m, 200, CONFIG["universe"]["min_daily_volume"])
     out["to_check"] = resting(plain.m, wide, recent)
     return out
+
+
+def _changed(r: Result, days: np.ndarray, published: tuple[str, str]) -> float:
+    """Largest change of a daily result that has already been published, in basis points.
+
+    Anything above the rounding of 0.01 means that the code, the settings or old data are no longer
+    those of the study.
+    """
+    then, families = trials.read()
+    known = 1e4 * families[published[0]][published[1]]
+    now = 1e4 * r.net[np.searchsorted(days, then.astype("datetime64[D]"))]
+    return round(float(np.nanmax(np.abs(now - known))), 3)
 
 
 def _explain(s: Study, first: date) -> dict:

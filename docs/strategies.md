@@ -883,8 +883,108 @@ day late, and earns on long and short positions alike. Two things speak against 
 bring in more than half of the profit. And the contracts beyond the first hundred, which are the whole
 difference, earned 22% a year in the holdout but only 4% in development.
 
-This takes patience. Against zero, a strategy with a Sharpe ratio of 2 needs about one year of new
-days before a 95% interval confirms it, and one with a Sharpe ratio of 1 needs about four.
+### When it is decided
+
+This section and the two after it were written on 24 December 2026 and committed before any day of
+December, any trade on Bybit or any book of the trading hour had been looked at. `orpflow follow`
+applies the rule, whose numbers are in `[decision]` of `config/factors.toml`.
+
+A result that is looked at every month looks good sooner or later. A strategy worth nothing would seem
+confirmed at 95% in some month of the first year in 18% of all cases. So everything is shown every month,
+and decided on four dates: with the data up to the end of May 2027, November 2027, May 2028 and November
+2028.
+
+- **Approved** on one of these dates if the mean above Treasury bills is positive with a confidence of
+  98.5%. If neither version were worth anything, one of them would pass on one of the dates in 5% of cases.
+- **Rejected** if it is below Treasury bills on one of the dates from November 2027 on, or if its net result
+  falls more than 12% from its highest point at any time. That is twice the largest fall so far.
+- **Not confirmed** if neither has happened by November 2028. To go on would then take a new rule and new
+  days.
+- **Nothing is changed until then**: no setting, no signal, no list. A new contract is left out only for
+  what it is, never for what it did. Every run compares the days that were already published with a new
+  computation, and says so if one of them moved.
+- **Costs can only make it harder.** If trading turns out dearer than the model says, results are computed
+  with the dearer costs from then on. If it turns out cheaper, nothing changes.
+- **The strategies shown next to the two cannot be approved.** They were picked after their results were
+  known.
+- **Approval trades nothing.** It is the condition for talking about real money at all, and then about a
+  small account that measures fills.
+
+It is slow, and a missing approval says little for a long time:
+
+| true Sharpe ratio | approved within 6 months | 12 | 18 | 24 | rejected by mistake |
+|---:|---:|---:|---:|---:|---:|
+| 2.0 | 20% | 45% | 64% | 77% | 3% |
+| 1.5 | 12% | 27% | 41% | 53% | 8% |
+| 1.0 | 6% | 14% | 21% | 28% | 21% |
+| 0 | 1% | 2% | 3% | 3% | |
+
+### What trading really costs
+
+**Question.** Every result here rests on a model of costs, and the monthly check uses the same model, so it
+cannot tell whether the model is right. What do the books say in the hour in which the study trades?
+
+**Plan.** The twenty best prices on both sides of every contract that one of the two versions traded in
+November 2026 are recorded from 01:00 to 02:00 UTC on 25, 28, 29, 30 and 31 December 2026. The orders are
+those of November with a capital of one million dollars, which is what the decisions are computed with. Each
+is cut into twelve equal slices, and a slice pays the prices it takes from the book, against the middle of the
+best bid and ask, on the average of the hour and of buying and selling. The model is asked what the same
+orders cost on the same nights. For that the volume and the volatility of December are read, but no
+strategy is computed on a day of December before January.
+
+**What counts.** Fee, spread and impact as measured, over the same as modelled, all nights together, for
+each of the two versions. If the larger of the two numbers is above one, `cost_scale` is raised to it,
+rounded up to the next 0.05.
+
+### One look at another exchange
+
+**Question.** Buying pressure is measured on the perpetuals of Binance, and both the learned model and the
+blend lean on it. Is it something about the coin, or something about that exchange?
+
+**Why ask.** Measured on Binance's own spot market, the same signal had a Sharpe ratio of −0.05 in the
+holdout, against 1.09. That looks worse than it is. On the contracts that have both, the difference since
+2022 has a t-statistic of 1.2, which is what luck gives.
+
+**Plan.** The registered strategy with nothing changed but the source of its signal: the dollars that
+takers bought and sold on Bybit each day, added up from every single trade that Bybit has published. The
+contracts, prices and costs stay those of Binance, where it would trade. BTC, ETH, SOL, XRP and DOGE are left
+out, because their files are a quarter of the total. The results count from 1 March 2022, when Bybit had almost
+all of the hundred contracts, to 30 November 2026. The signal of Binance on exactly the same contracts and days
+stands next to it. By itself, without those five, it made 15% a year (t 2.3).
+
+**What counts.** Two questions, each at 95%, one-sided. Does the version from Bybit earn anything after
+costs? And is it worth less than the version from Binance?
+
+| earns something | worth less | reading |
+|---|---|---|
+| yes | no | the signal is about the coin and not about the exchange |
+| yes | yes | part of it belongs to Binance |
+| no | yes | it is an effect of Binance's perpetuals |
+| no | no | the data cannot tell |
+
+**Prediction.** The first row, with two chances in three. The two signals rank the coins more alike than
+perpetual and spot do (0.33): between 0.5 and 0.8. Their daily results correlate at about 0.7. The version from
+Bybit makes 8% to 16% a year.
+
+**What it cannot say.** The days and the price moves are the ones already used, so it is no evidence against
+luck. Whatever comes out, no strategy is changed, and the test is not repeated with other settings.
+Before this was written, only the sizes of the files had been looked at, and the trades of four of them, to
+learn what the columns mean.
+
+### Ideas that wait
+
+The search already amounts to 62 independent trials. With about fifty more the blend would no longer pass its
+own test, even if none of the new ones were any good. So nothing more is searched in the years 2020 to 2026. A
+new idea is written down here with its date. It may be tested once, with the prediction committed before, on
+months that came after it was written, or on data from outside the study. Then it counts as one more trial.
+
+| written | idea | where it came up | what could test it |
+|---|---|---|---|
+| 2026-12-24 | The trend rule before 2020 | The archive has spot prices of 178 coins from 2017 to 2019 that were never loaded | Those years, once |
+| 2026-12-24 | Coins that only Bybit lists | 95 contracts in June 2025, of which 13 traded five million dollars a day | Nothing yet: too few are liquid |
+| 2026-12-24 | Buying pressure added up over exchanges | The test above | New months |
+| 2026-12-24 | Orders that wait in the queue instead of crossing the spread | The first study: waiting saves about 2 bps | Live books. No signal is involved |
+| 2026-12-24 | The machine that looks for the largest gain | It did as well as the blend without anybody mixing it | New months |
 
 ## Tried and dropped, on development days
 

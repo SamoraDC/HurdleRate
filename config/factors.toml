@@ -68,6 +68,16 @@ watched = [
   "fundamental/composite", "factor/momentum",
 ]
 
+# When the two strategies in [forward] are approved or rejected. Written down on 24 December 2026,
+# before any day of December had been loaded. Between the dates everything is shown and nothing is
+# decided. If both were worthless, one of them would be approved on one of the dates in 5% of cases.
+[decision]
+months = [6, 12, 18, 24]   # of new days, counted from forward.first
+confidence = 0.985         # that the mean is above Treasury bills, needed on one of these dates
+drop_from_month = 12       # on this date and later ones, below Treasury bills means rejected
+largest_fall = 0.12        # and so does a fall this large, at any time: twice the worst so far
+cost_scale = 1.0           # raised if trading is found to be dearer than modelled, never lowered
+
 # How sure can we be? Written down on 24 December 2026, before any of it was computed. By then the
 # holdout had been opened, so nothing found here can be better than a candidate for new months.
 [evidence]

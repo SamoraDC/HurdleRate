@@ -79,7 +79,9 @@ configurations over all six years, and every strategy was judged against all of 
   instead of 17%. The [research note](docs/strategies.md#which-contracts-and-when) has the other mistakes
   of this kind and what they would have been worth.
 
-`orpflow follow` judges the named strategies on every new month, with nothing running in between.
+`orpflow follow` judges the named strategies on every new month, with nothing running in between. When
+they count as approved or rejected was [written down](docs/strategies.md#when-it-is-decided) before the
+first of these months was looked at.
 
 ## Order flow, held for seconds
 

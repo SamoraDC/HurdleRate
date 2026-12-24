@@ -135,6 +135,12 @@ def cmd_follow(_: argparse.Namespace) -> int:
         print(
             f"{name}: {a['mean']:+.1%} [{a['lo']:+.1%}, {a['hi']:+.1%}], Sharpe {a['sharpe']:.2f}"
         )
+    for name, s in found["strategies"].items():
+        d = s["decision"]
+        print(f"DECISION {name}: {d['state']}, {d['day']}: {d['why']}")
+    for name, moved in found["changed_bps"].items():
+        if moved > 0.011:
+            print(f"WARNING {name}: a day already published has changed by {moved} basis points")
     for name, moves in found["to_check"].items():
         print(
             f"CHECK {name}: new, and moves {moves} times as much on weekends. If it is not a coin,"
