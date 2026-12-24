@@ -1008,7 +1008,7 @@ against luck: both columns live off the same price moves, so for the most part t
 together.
 
 Behind it are 35 billion trades, on 202,869 days of 553 contracts. Of the hundred contracts a day, five were left
-out by plan, and about three were not on Bybit or not for a whole month yet. One in two days another one is
+out by plan, and about three were not on Bybit or not for a whole month yet. Nearly half a contract a day is
 missing because of a rule that was committed before the test: a day on which the two exchanges disagree on the
 price is left out, and a contract on which that is more than one day in ten is dropped. That hit ON, which is
 something else on Bybit, at 60 to 90 dollars instead of ten cents, and AIA, which agrees on 89% of its days.
