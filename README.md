@@ -37,8 +37,8 @@ and funding. The development ends in June 2024. The holdout is July 2024 to Nove
 ![Sum of net returns of the blend and its three parts](docs/figures/factors.svg)
 
 1. **The blend is the best candidate so far, and no more than that.** It made money in each of
-   the five half-years of the holdout while the market fell. Above Treasury bills its 95% interval
-   still includes zero, and it was chosen after many tries, so the promotion rule rejects it.
+   the five half-years of the holdout, over which the market fell. Above Treasury bills its 95%
+   interval still includes zero, and it was chosen after many tries, so the promotion rule rejects it.
 2. **Buying pressure is the steadiest signal.** Coins that takers keep buying go on rising for
    days, with the same result in both periods.
 3. **Momentum and mean reversion fail for the same reason.** A rise with buyers behind it tends to
@@ -67,8 +67,11 @@ configurations over all six years, and every strategy was judged against all of 
 
 - **PBO** is the probability that the settings are overfitted, **DSR** the deflated Sharpe ratio, for
   which 0.95 would be enough. The third number needs no assumption about how alike the trials are.
-- The blend and the learned model pass the usual line of 5%, but only just: with settings that are as
-  sensible, such as another hour of the day, the blend gets 2% to 14%. No other strategy comes near.
+- The question of the third number is whether a strategy beats Treasury bills. The blend and the learned
+  model pass the usual line of 5%, but only just: with settings that are as sensible, such as another hour
+  of the day, the blend gets 2% to 14%. No other strategy comes near.
+- That they earn anything at all is more certain. By that easier question buying pressure passes too, with
+  0.034.
 - † The same blend on 200 contracts has the best numbers, but it was noticed through the holdout, which
   therefore proves nothing for it. It is named for the months to come.
 - Contracts are chosen each day from what was listed and traded by then, and 177 of the 695 are gone

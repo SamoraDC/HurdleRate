@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 from test_factors import make_market
 
+from orpflow import stats
 from orpflow.factors import (
     allocate,
     bias,
@@ -85,6 +86,14 @@ def test_idle_money_earns_the_bills_and_moving_it_costs():
     assert out[first + 1 :] == pytest.approx(net[first + 1 :, 1])
     out, shares = allocate.follow(net[:, :1], bills, days, allocate.winners)
     assert (shares == 0).all() and out[first:] == pytest.approx(bills[first:])
+
+
+def test_what_goes_beyond_the_capital_can_be_charged():
+    days = np.datetime64("2020-01-01") + np.arange(800)
+    net, bills = np.full((800, 1), 1e-3), np.full(800, 1e-4)
+    free, _ = allocate.follow(net, bills, days, lambda past: np.array([2.0]))
+    paid, _ = allocate.follow(net, bills, days, lambda past: np.array([2.0]), borrow=True)
+    assert free[500] == pytest.approx(2e-3) and paid[500] == pytest.approx(2e-3 - 1e-4)
 
 
 def test_the_largest_gain_stays_within_its_limits_and_no_random_shares_beat_it():
@@ -196,12 +205,14 @@ def test_only_what_earns_something_is_believed(made_up):
     assert good.p_dev < 0.01 and good.p_whole < 0.01 and good.deflated > 0.95
     assert good.dev.loss < 0.05
     assert all(x.p_dev > 0.05 and x.p_whole > 0.05 and x.deflated < 0.9 for x in v.values())
+    # The bills are zero in this example, so both questions are the same.
+    assert good.p_any == good.p_whole
     # Two samples that agree say more than each of them.
     x = replace(good, p_dev=0.1, p_holdout=0.05)
     assert confidence.named_in_advance(x) == pytest.approx(0.005 * (1 - np.log(0.005)))
     # The machine finds it without being told.
     names = allocate.by_family(trials.read()[1])[0]
-    shares = made_up.machines["The largest gain within the limits on risk"][1]
+    shares = made_up.machines[evidence_report.LARGEST][1]
     assert shares[-1].argmax() == names.index("flow")
 
 
@@ -242,6 +253,25 @@ def test_a_trial_that_begins_late_does_not_shorten_the_comparison(monkeypatch):
     s = confidence.Search(days, keys, x, np.datetime64("2024-07-01"))
     when, table = s.table("all")
     assert when[0] == days[20] and table.shape == (1280, 4)
-    assert s.table("dev")[1].shape == (1096 - 20, 4) and s.table("holdout", "b")[1].shape[1] == 2
+    assert s.table("dev")[1].shape == (1096 - 20, 4) and s.table("holdout", ["b"])[1].shape[1] == 2
+    assert s.table("all", start=days[800])[1].shape == (600, 5)
     low, high = confidence._other_windows(s, "dev")
     assert low <= selection(s.table("dev")[1]).overfitting <= high
+
+
+def test_the_years_are_measured_above_bills():
+    days = np.datetime64("2023-01-01") + np.arange(365)
+    bills = {str(m): 0.05 for m in np.unique(days.astype("datetime64[M]"))}
+    # A strategy that earns exactly the bills, with some noise around them.
+    x = 0.05 / 365 + 1e-4 * np.where(np.arange(365) % 2, 1, -1)
+    names = ("blend/boosted", "model/boosted", "trend/horizons", "carry/ten_coins")
+    found = {"first": "2023-01-01", "net_bps": (1e4 * x).tolist()}
+    empty = {"first": "2024-07-01", "net_bps": []}
+    split = [
+        {"bills": bills, "strategies": dict.fromkeys((*names, "model/composite"), s)}
+        for s in (found, empty)
+    ]
+    header, rows = report.year_rows(report.FactorResults(*split))
+    assert [r[0] for r in rows] == ["2023"] and len(header) == 6
+    net, ratio = rows[0][1].split()
+    assert net == "+5.0%" and abs(float(ratio.strip("()"))) <= 0.1 and stats.sharpe(x) > 20

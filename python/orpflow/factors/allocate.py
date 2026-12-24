@@ -89,13 +89,15 @@ def largest_gain(past: np.ndarray) -> np.ndarray:
 
 
 def follow(
-    net: np.ndarray, bills: np.ndarray, days: np.ndarray, rule: Rule
+    net: np.ndarray, bills: np.ndarray, days: np.ndarray, rule: Rule, borrow: bool = False
 ) -> tuple[np.ndarray, np.ndarray]:
     """Daily net returns of the machine and [day, column] shares, NaN before its first choice.
 
     ``net`` has one column for each thing it can hold, NaN before that exists. Money that is not
-    placed earns the bills. Shares change on the first day of a month. They are chosen when the
-    result of that day has not begun and the one of the day before is not known yet.
+    placed earns the bills. Shares above the capital cost nothing, because contracts need only
+    margin, unless ``borrow`` charges the bills for them. Shares change on the first day of a month.
+    They are chosen when the result of that day has not begun and the one of the day before is not
+    known yet.
     """
     shares, out = np.zeros_like(net), np.full(len(net), np.nan)
     month = days.astype("datetime64[M]")
@@ -109,7 +111,7 @@ def follow(
         w = np.zeros(net.shape[1])
         w[ready] = rule(past[:, ready])
         shares[a:b] = w
-        idle = max(1 - w.sum(), 0)
+        idle = 1 - w.sum() if borrow else max(1 - w.sum(), 0)
         out[a:b] = np.nan_to_num(net[a:b]) @ w + idle * bills[a:b]
         out[a] -= RULES["switching_cost"] * np.abs(w - held).sum()
         held = w

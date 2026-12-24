@@ -14,7 +14,16 @@ import numpy as np
 
 from orpflow import stats
 from orpflow.factors import allocate, trials
-from orpflow.factors.confidence import Search, Verdict, Whole, bills, judge, search, whole
+from orpflow.factors.confidence import (
+    LATER_STARTS,
+    Search,
+    Verdict,
+    Whole,
+    bills,
+    judge,
+    search,
+    whole,
+)
 from orpflow.factors.report import RESULTS, SPLITS, YEAR, FactorResults, _interval, _percent
 from orpflow.performance import figures, next_year
 
@@ -44,10 +53,12 @@ SHORT = {
     "carry/ten_coins": "Carry trade",
     "reversal/week": "Mean reversion",
 }
-RULES = {
-    "Equal parts of every family that has earned something": allocate.winners,
-    "The largest gain within the limits on risk": allocate.largest_gain,
-    "The best single configuration so far": allocate.best_so_far,
+LARGEST = "The largest gain within the limits on risk"
+RULES = {  # with the money beyond the capital borrowed or not
+    "Equal parts of every family that has earned something": (allocate.winners, False),
+    LARGEST: (allocate.largest_gain, False),
+    "The same, if what goes beyond the capital is borrowed": (allocate.largest_gain, True),
+    "The best single configuration so far": (allocate.best_so_far, False),
 }
 
 
@@ -79,8 +90,10 @@ class Evidence:
         net = allocate.by_family(families)[1]
         every = np.column_stack([x for found in families.values() for x in found.values()])
         return {
-            label: allocate.follow(every if rule is allocate.best_so_far else net, paid, days, rule)
-            for label, rule in RULES.items()
+            label: allocate.follow(
+                every if rule is allocate.best_so_far else net, paid, days, rule, borrow
+            )
+            for label, (rule, borrow) in RULES.items()
         }
 
     def net(self, split: str, name: str) -> tuple[np.ndarray, np.ndarray]:
@@ -118,6 +131,7 @@ def confidence_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
         "p, dev",
         "p, holdout",
         "p, all days",
+        "p, against zero",
     ]
     rows = []
     for name in SHORT:
@@ -129,7 +143,7 @@ def confidence_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
         later = name == trials.NOTICED_LATER
         cells += [
             _chance(v.p_dev),
-            *("" if later else _chance(p) for p in (v.p_holdout, v.p_whole)),
+            *("" if later else _chance(p) for p in (v.p_holdout, v.p_whole, v.p_any)),
         ]
         rows.append([SHORT[name], *cells])
     return header, rows
@@ -165,20 +179,32 @@ def search_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
     def between(split: str) -> str:
         return " to ".join(f"{x:.2f}" for x in w.windows[split])
 
+    others = [w.others[split] for split in ("dev", "all")]
     return ["the whole search", ""], [
         ["Configurations", str(w.trials)],
         ["By chance as good as this many independent ones", f"{w.independent:.0f}"],
         [f"PBO, {since} to June 2024, {dev} days", f"{w.dev.overfitting:.2f}"],
         [f"PBO, {since} to November 2026, {every} days", f"{w.whole.overfitting:.2f}"],
-        ["The two with the days cut in other ways", f"{between('dev')}; {between('all')}"],
+        [
+            f"The two if they begin up to {LATER_STARTS} months later",
+            f"{between('dev')}; {between('all')}",
+        ],
+        [
+            "The two without the blends and learned models",
+            "; ".join(f"{o.overfitting:.2f}" for o in others),
+        ],
         ["The best of one half of all days loses on the other half", f"{w.whole.loss:.2f}"],
+        ["The same without the blends and learned models", f"{others[1].loss:.2f}"],
         [
             "Its Sharpe ratio where it was picked, and on the other half",
             f"{w.whole.inside:.2f}, {w.whole.outside:.2f}",
         ],
         ["Rank correlation of Sharpe ratios, development with holdout", f"{w.persistence:.2f}"],
         ["The same among blends and learned models only", f"{w.among_the_best:.2f}"],
-        ["Holdout Sharpe ratio that goes with 2 in development", f"{w.after_two:.2f}"],
+        [
+            f"Holdout Sharpe ratio of the {w.about_two[0]} with about 2 in development",
+            f"{w.about_two[1]:.2f}",
+        ],
     ]
 
 

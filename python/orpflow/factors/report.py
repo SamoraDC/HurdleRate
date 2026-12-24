@@ -182,7 +182,7 @@ def gate_rows(r: FactorResults) -> tuple[list[str], list[list[str]]]:
 
 
 def year_rows(r: FactorResults) -> tuple[list[str], list[list[str]]]:
-    """Net return and Sharpe ratio by calendar year. 2024 is split where the holdout begins."""
+    """Net return, and Sharpe ratio above bills, by year. 2024 is split where the holdout begins."""
     shown = ("blend/boosted", "model/boosted", "trend/horizons", "carry/ten_coins")
     shown += ("model/composite",)
     periods = {}
@@ -196,10 +196,9 @@ def year_rows(r: FactorResults) -> tuple[list[str], list[list[str]]]:
         cells = []
         for name in shown:
             days, x = r.net(split, name)
-            x = x[days.astype("datetime64[Y]").astype(int) + 1970 == y]
-            cells.append(
-                f"{_percent(x.mean() * YEAR)} ({stats.sharpe(x):.1f})" if len(x) > 60 else ""
-            )
+            use = days.astype("datetime64[Y]").astype(int) + 1970 == y
+            ratio = f" ({stats.sharpe(r.excess(split, name)[use]):.1f})" if use.sum() > 60 else ""
+            cells.append(_percent(x[use].mean() * YEAR) + ratio if ratio else "")
         if any(cells):
             rows.append([label, *cells])
     return header, rows
