@@ -1,9 +1,13 @@
 """How likely is it that a strategy looks good only because many were tried?
 
 Computed from published files alone: the daily returns of all trials, and the results of the two
-splits. Development data were searched, so every number about them is corrected for the size of the
-search. The holdout was not searched. Its results are corrected only for having looked at all the
-registered strategies, and not even for that where a strategy was named in advance.
+splits. Three answers, from the most to the least forgiving:
+
+* the holdout by itself. Nothing was searched there, but 24 strategies were looked at, so this is
+  a fair test only of the one that was named in advance;
+* development data, corrected for the size of the search;
+* all days, corrected for the search as if the holdout had been searched as well. This is the same
+  strict rule for every strategy, whatever was known about it and when.
 """
 
 from __future__ import annotations
@@ -14,12 +18,9 @@ import numpy as np
 from scipy.stats import combine_pvalues, spearmanr
 
 from orpflow import stats
-from orpflow.config import load_toml
 from orpflow.factors import trials
 from orpflow.factors.report import SPLITS, YEAR, FactorResults
 from orpflow.snooping import Selection, independent_trials, selection, stepdown
-
-NAMED = load_toml("factors.toml")["evaluation"]["candidates"][0]
 
 
 @dataclass(frozen=True)
@@ -74,9 +75,9 @@ def registered(r: FactorResults, split: str) -> tuple[list[str], np.ndarray]:
     return names, out
 
 
-def both(p: float, q: float) -> float:
-    """One p-value from two independent samples (Fisher)."""
-    return float(combine_pvalues([p, q], method="fisher").pvalue)
+def named_in_advance(v: Verdict) -> float:
+    """One p-value from the two independent samples (Fisher), for the primary strategy only."""
+    return float(combine_pvalues([v.p_dev, v.p_holdout], method="fisher").pvalue)
 
 
 @dataclass(frozen=True)
@@ -90,20 +91,19 @@ class Verdict:
     deflated: float  # DSR on development data, against all trials
     deflated_whole: float  # as if the holdout had been searched as well
     p_dev: float  # corrected for all trials
-    p_holdout: float  # corrected for the strategies looked at, unless named in advance
-    p_both: float
+    p_holdout: float  # not corrected
+    p_whole: float  # all days, corrected for all trials
 
 
 def judge(r: FactorResults, s: Search) -> dict[str, Verdict]:
-    corrected = stepdown(s.excess[s.rows("dev")])[1]
+    corrected, strict = (stepdown(s.excess[s.rows(split)])[1] for split in ("dev", "all"))
     names, table = registered(r, "holdout")
-    alone, together = stepdown(table)
+    alone = stepdown(table)[0]
     out = {}
     for name, (family, _) in trials.REGISTERED.items():
-        k, i = s.column(name), names.index(name)
+        k = s.column(name)
         x = {split: s.excess[s.rows(split), k] for split in (*SPLITS, "all")}
         x = {split: v[np.isfinite(v)] for split, v in x.items()}
-        p = alone[i] if name == NAMED else together[i]
         out[name] = Verdict(
             trials=len(s.table("dev", family).T),
             dev=selection(s.table("dev", family)),
@@ -112,8 +112,8 @@ def judge(r: FactorResults, s: Search) -> dict[str, Verdict]:
             deflated=stats.deflated_sharpe(x["dev"], len(s.keys)),
             deflated_whole=stats.deflated_sharpe(x["all"], len(s.keys)),
             p_dev=float(corrected[k]),
-            p_holdout=float(p),
-            p_both=both(corrected[k], p),
+            p_holdout=float(alone[names.index(name)]),
+            p_whole=float(strict[k]),
         )
     return out
 

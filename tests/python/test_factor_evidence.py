@@ -1,12 +1,13 @@
 """The search repeated, the machine without hindsight, and the attempts to break the result."""
 
+from dataclasses import replace
 from itertools import combinations
 
 import numpy as np
 import pytest
 from test_factors import make_market
 
-from orpflow.factors import allocate, evidence, evidence_report, report, trials
+from orpflow.factors import allocate, confidence, evidence, evidence_report, report, trials
 from orpflow.factors.simulate import Costs, simulate
 from orpflow.factors.strategies import STRATEGIES
 
@@ -170,9 +171,12 @@ def made_up(monkeypatch):
 def test_only_what_earns_something_is_believed(made_up):
     v = made_up.verdicts
     good = v.pop("factor/taker_flow")
-    assert good.p_dev < 0.01 and good.p_both < 0.01 and good.deflated > 0.95
+    assert good.p_dev < 0.01 and good.p_whole < 0.01 and good.deflated > 0.95
     assert good.dev.loss < 0.05
-    assert all(x.p_dev > 0.05 and x.p_both > 0.05 and x.deflated < 0.9 for x in v.values())
+    assert all(x.p_dev > 0.05 and x.p_whole > 0.05 and x.deflated < 0.9 for x in v.values())
+    # Two samples that agree say more than each of them.
+    x = replace(good, p_dev=0.1, p_holdout=0.05)
+    assert confidence.named_in_advance(x) == pytest.approx(0.005 * (1 - np.log(0.005)))
     # The machine finds it without being told.
     names = allocate.by_family(trials.read()[1])[0]
     shares = made_up.machines["The largest gain within the limits on risk"][1]

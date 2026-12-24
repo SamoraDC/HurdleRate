@@ -105,14 +105,14 @@ def confidence_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
         "Sharpe, holdout",
         "p, dev",
         "p, holdout",
-        "p, both",
+        "p, all days",
     ]
     rows = []
     for name in SHORT:
         v = e.verdicts[name]
         cells = [str(v.trials), f"{v.dev.overfitting:.2f}", f"{v.dev.loss:.2f}"]
         cells += [f"{v.sharpe['dev']:.2f}", f"{v.deflated:.2f}", f"{v.sharpe['holdout']:.2f}"]
-        cells += [f"{p:.3f}" for p in (v.p_dev, v.p_holdout, v.p_both)]
+        cells += [f"{p:.3f}" for p in (v.p_dev, v.p_holdout, v.p_whole)]
         rows.append([SHORT[name], *cells])
     return header, rows
 
