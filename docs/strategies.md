@@ -997,7 +997,7 @@ nothing says that it is worth less.
 <!-- /RESULT -->
 
 So the signal does not hang on Binance. Added up from the trades of another exchange it ranks the coins only
-roughly alike, and still makes money in each of the five years.
+roughly alike, and still makes money in each of the five years, although in 2023 no more than Treasury bills.
 
 Of the prediction, the row held, and so did the likeness of the signals and of the daily results. The height
 did not: 23% a year is above the 8% to 16% that were expected.
@@ -1008,9 +1008,13 @@ against luck: both columns live off the same price moves, so for the most part t
 together.
 
 Behind it are 35 billion trades, on 202,869 days of 553 contracts. Of the hundred contracts a day, five were left
-out by plan, and four were not on Bybit or not for a whole month yet. ON and AIA were dropped because their
-prices disagree. The first is another coin there. The second agrees on 89% of its days, and the rule, which was
-committed before the test, asks for 90%.
+out by plan, and about three were not on Bybit or not for a whole month yet. One in two days another one is
+missing because of a rule that was committed before the test: a day on which the two exchanges disagree on the
+price is left out, and a contract on which that is more than one day in ten is dropped. That hit ON, which is
+something else on Bybit, at 60 to 90 dollars instead of ten cents, and AIA, which agrees on 89% of its days.
+
+Another agent checked all this with code of its own: the sums of 25 files, the signal, the daily results and the
+statistics. They agree.
 
 ### Ideas that wait
 
