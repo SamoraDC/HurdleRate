@@ -26,6 +26,17 @@ def test_selection_agrees_with_the_first_study_and_knows_noise_from_skill():
     assert selection(skill).overfitting < 0.02 and selection(skill).loss < 0.02
 
 
+def test_the_median_itself_counts_as_overfitted():
+    """As in the paper: a pick that does no better than the median was not worth picking."""
+    # Of three configurations the best always ends in the middle of the other half.
+    t = np.arange(320)
+    swing = np.where(t % 2 == 0, 0.01, -0.01)
+    m = np.column_stack([swing + 0.001, swing + 0.002, swing + 0.003])
+    m[:, 1] += np.where(t < 160, 0.004, -0.0005)
+    first_half = selection(m[:, [0, 1, 2]], blocks=2)
+    assert first_half.overfitting == 1.0
+
+
 def test_twins_of_a_good_strategy_overfit_without_losing():
     """Many versions of one real thing: which is best is luck, but none of them loses."""
     real = noise(1000, 1) + 0.002

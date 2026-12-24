@@ -72,7 +72,7 @@ watched = [
 # holdout had been opened, so nothing found here can be better than a candidate for new months.
 [evidence]
 placebos = 40              # learned models that are fitted on a shuffled target
-groups = 10                # parts of the history in the cross-validation of the learned model
+groups = 10                # parts of the days on which the learned model trades, for cross-validation
 left_out = 2               # parts that a fit does not see
 gap_days = 28              # and days after each of them that it does not see either
 delays = [0, 1, 2, 3, 5, 7, 14]

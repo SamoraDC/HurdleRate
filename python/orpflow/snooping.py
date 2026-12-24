@@ -24,7 +24,7 @@ from orpflow.stats import DAYS_PER_YEAR, expected_max_sharpe
 class Selection:
     """What happens to the best configuration of one half of the days on the other half."""
 
-    overfitting: float  # PBO: how often it ends up in the worse half of the configurations
+    overfitting: float  # PBO: how often it ends up no better than the median configuration
     loss: float  # how often it loses money
     inside: float  # its median Sharpe ratio where it was picked
     outside: float  # and on the days that did not take part
@@ -62,7 +62,7 @@ def selection(daily: np.ndarray, blocks: int = 16) -> Selection:
     rank = below / (m.shape[1] - 1)
     year = np.sqrt(DAYS_PER_YEAR)
     return Selection(
-        overfitting=float(np.mean((rank < 0.5) + 0.5 * (rank == 0.5))),
+        overfitting=float(np.mean(rank <= 0.5)),
         loss=float(np.mean(got < 0)),
         inside=float(np.median(inside[rows, best]) * year),
         outside=float(np.median(got) * year),

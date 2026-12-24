@@ -22,15 +22,15 @@ and funding. The development ends in June 2024. The holdout is July 2024 to Nove
 <!-- RESULT factor_summary -->
 | net a year, after all costs | dev | holdout | holdout above bills [95%] | worst fall |
 | --- | ---: | ---: | ---: | ---: |
-| **Blend: learned model, trends, carry trade** | +16.7% | +11.7% | +7.6% [−2, +17] | −6.0% |
-| Factor model, learned (boosted trees) | +32.7% | +17.6% | +13.5% [−9, +36] | −19.6% |
+| **Blend: learned model, trends, carry trade** | +17.2% | +11.7% | +7.6% [−2, +17] | −5.7% |
+| Factor model, learned (boosted trees) | +34.2% | +17.2% | +13.1% [−9, +35] | −19.7% |
 | Factor model, plain average | +14.0% | +16.9% | +12.9% [−5, +31] | −12.4% |
-| Buying pressure by takers | +21.0% | +19.9% | +15.8% [−2, +34] | −11.3% |
-| Trend of each coin, 7 to 56 days | +19.1% | +15.8% | +11.8% [−7, +31] | −12.0% |
+| Buying pressure by takers | +21.0% | +19.8% | +15.7% [−2, +34] | −11.3% |
+| Trend of each coin, 7 to 56 days | +19.1% | +15.8% | +11.7% [−7, +31] | −12.0% |
 | Momentum, three weeks | +3.3% | +3.1% | −1.0% [−17, +15] | −14.2% |
-| Fundamentals, average of three factors | +10.1% | +6.2% | +2.2% [−16, +20] | −16.5% |
-| Carry trade, ten coins | +9.2% | +0.3% | −3.8% [−5, −3] | −1.4% |
-| Mean reversion, one week | −16.8% | −21.0% | −25.1% [−42, −8] | −79.5% |
+| Fundamentals, average of three factors | +10.0% | +6.3% | +2.2% [−16, +20] | −16.5% |
+| Carry trade, ten coins | +9.2% | +0.6% | −3.4% [−5, −2] | −1.3% |
+| Mean reversion, one week | −16.8% | −21.0% | −25.1% [−42, −8] | −79.2% |
 | Holding the market | +46.5% | −8.5% | −12.6% [−91, +66] | −86.2% |
 <!-- /RESULT -->
 
@@ -46,8 +46,37 @@ and funding. The development ends in June 2024. The holdout is July 2024 to Nove
 4. **The carry trade has stopped paying.** Funding fell below the yield of Treasury bills.
 5. **Fundamentals add little.** Cheap coins do no better. Coins that issue little new supply may.
 
-The profit sits in the smaller coins, where costs are hardest to know. `orpflow follow` judges the
-named strategies on every new month, with nothing running in between.
+The profit sits in the smaller coins, where costs are hardest to know.
+
+### How much of it is luck?
+
+The blend was chosen after many tries. So the whole search was put together again, 272
+configurations over all six years, and every strategy was judged against all of them.
+
+<!-- RESULT factor_trust -->
+|  | PBO | DSR | chance that the best of all worthless trials looks this good | holdout, a year on $100,000 (largest fall) |
+| --- | ---: | ---: | ---: | ---: |
+| Blend | 0.08 | 0.64 | 0.035 | +$12,109 (−$5,570) |
+| Blend, 200 contracts † | 0.08 | 0.74 | 0.028 (development) | +$19,777 (−$4,234) |
+| Learned model | 0.32 | 0.73 | 0.036 | +$18,357 (−$19,403) |
+| Buying pressure | 0.42 | 0.29 | 0.157 | +$20,969 (−$10,884) |
+| Trends | 0.50 | 0.20 | 0.465 | +$16,084 (−$11,888) |
+| Fundamentals | 0.56 | 0.03 | 1.000 | +$6,953 (−$16,032) |
+| Momentum | 0.65 | 0.00 | 1.000 | +$3,703 (−$14,006) |
+<!-- /RESULT -->
+
+- **PBO** is the probability that the settings are overfitted, **DSR** the deflated Sharpe ratio, for
+  which 0.95 would be enough. The third number needs no assumption about how alike the trials are.
+- The blend and the learned model pass the usual line of 5%, but only just: with settings that are as
+  sensible, such as another hour of the day, the blend gets 2% to 14%. No other strategy comes near.
+- † The same blend on 200 contracts has the best numbers, but it was noticed through the holdout, which
+  therefore proves nothing for it. It is named for the months to come.
+- Contracts are chosen each day from what was listed and traded by then, and 177 of the 695 are gone
+  today. On the list of today the learned model would have seemed to make 30% a year in the holdout
+  instead of 17%. The [research note](docs/strategies.md#which-contracts-and-when) has the other mistakes
+  of this kind and what they would have been worth.
+
+`orpflow follow` judges the named strategies on every new month, with nothing running in between.
 
 ## Order flow, held for seconds
 
@@ -121,7 +150,7 @@ To repeat the factor study (2 GB, about two hours, half of them for the last thr
 .venv/bin/orpflow fundamentals                         # supply and fees of the coins
 .venv/bin/orpflow factors --split dev
 .venv/bin/orpflow factors --split holdout --again
-.venv/bin/orpflow trials                               # all 266 configurations of the search
+.venv/bin/orpflow trials                               # all 272 configurations of the search
 .venv/bin/orpflow evidence                             # attempts to break the result
 .venv/bin/orpflow bias                                 # the usual mistakes, made on purpose
 ```

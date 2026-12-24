@@ -32,7 +32,7 @@ JUDGED = (
 )
 SHORT = {
     "blend/boosted": "Blend",
-    "blend/200 contracts": "Blend, 200 contracts",
+    "blend/200 contracts": "Blend, 200 contracts \u2020",
     "model/boosted": "Learned model",
     "model/walk_forward": "Linear model",
     "model/composite": "Plain average",
@@ -125,30 +125,60 @@ def confidence_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
         cells = [str(v.trials), f"{v.dev.overfitting:.2f}", f"{v.dev.loss:.2f}"]
         cells += [f"{x:.2f}" for x in (v.sharpe["dev"], v.deflated, v.deflated_effective)]
         cells += [f"{v.sharpe['holdout']:.2f}"]
+        # The holdout is why this one is looked at, so it cannot speak for it.
+        later = name == trials.NOTICED_LATER
         cells += [
-            f"{p:.3f}" if p >= 0.001 else "< 0.001" for p in (v.p_dev, v.p_holdout, v.p_whole)
+            _chance(v.p_dev),
+            *("" if later else _chance(p) for p in (v.p_holdout, v.p_whole)),
         ]
         rows.append([SHORT[name], *cells])
     return header, rows
 
 
+def _chance(p: float) -> str:
+    return f"{p:.3f}" if p >= 0.001 else "< 0.001"
+
+
+def trust_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
+    """The short version for the front page."""
+    header = [
+        "",
+        "PBO",
+        "DSR",
+        "chance that the best of all worthless trials looks this good",
+        "holdout, a year on $100,000 (largest fall)",
+    ]
+    rows = []
+    for name in (n for n in JUDGED if n != "model/walk_forward"):
+        v, gain = e.verdicts[name], _gain(e, name, 1e5)
+        later = name == trials.NOTICED_LATER
+        chance = f"{_chance(v.p_dev)} (development)" if later else _chance(v.p_whole)
+        rows.append([SHORT[name], f"{v.dev.overfitting:.2f}", f"{v.deflated:.2f}", chance, gain])
+    return header, rows
+
+
 def search_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
     w = e.whole
+    (first, dev), (_, every) = w.days["dev"], w.days["all"]
+    since = f"{first.astype(object):%B %Y}"
+
+    def between(split: str) -> str:
+        return " to ".join(f"{x:.2f}" for x in w.windows[split])
+
     return ["the whole search", ""], [
         ["Configurations", str(w.trials)],
         ["By chance as good as this many independent ones", f"{w.independent:.0f}"],
-        ["PBO, development", f"{w.dev.overfitting:.2f}"],
-        ["PBO, all six years", f"{w.whole.overfitting:.2f}"],
-        ["The best of one half of the days loses on the other half", f"{w.whole.loss:.2f}"],
+        [f"PBO, {since} to June 2024, {dev} days", f"{w.dev.overfitting:.2f}"],
+        [f"PBO, {since} to November 2026, {every} days", f"{w.whole.overfitting:.2f}"],
+        ["The two with the days cut in other ways", f"{between('dev')}; {between('all')}"],
+        ["The best of one half of all days loses on the other half", f"{w.whole.loss:.2f}"],
         [
             "Its Sharpe ratio where it was picked, and on the other half",
             f"{w.whole.inside:.2f}, {w.whole.outside:.2f}",
         ],
-        [
-            "Rank correlation of Sharpe ratios, development with holdout",
-            f"{w.persistence:.2f}",
-        ],
-        ["Holdout Sharpe ratio for each point in development", f"{w.slope:.2f}"],
+        ["Rank correlation of Sharpe ratios, development with holdout", f"{w.persistence:.2f}"],
+        ["The same among blends and learned models only", f"{w.among_the_best:.2f}"],
+        ["Holdout Sharpe ratio that goes with 2 in development", f"{w.after_two:.2f}"],
     ]
 
 
@@ -219,19 +249,22 @@ def _dollars(x: float) -> str:
     return f"{sign}${abs(x):,.0f}"
 
 
+def _gain(e: Evidence, name: str, capital: float, times: int = 1) -> str:
+    """Average gain a year in the holdout and the largest fall, in dollars."""
+    days, x = e.account(name, capital, times)
+    use = days >= e.search.border
+    f = figures(x[use], np.zeros(use.sum()), days[use])
+    return f"{_dollars(capital * f['return'])} ({_dollars(-capital * f['max_drawdown'])})"
+
+
 def account_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
     """Average gain a year in the holdout, and the largest fall."""
-    border = e.search.border
     capitals = sorted({a["capital"] for a in e.checks["accounts"]})
     header = ["holdout: gain a year (largest fall)", *(f"${c:,.0f}" for c in capitals)]
     held = dict.fromkeys((a["strategy"], a["times"]) for a in e.checks["accounts"])
     rows = []
     for name, times in sorted(held, key=lambda k: (list(SHORT).index(k[0]), k[1])):
-        cells = []
-        for c in capitals:
-            days, x = e.account(name, c, times)
-            f = figures(x[days >= border], np.zeros((days >= border).sum()), days[days >= border])
-            cells.append(f"{_dollars(c * f['return'])} ({_dollars(-c * f['max_drawdown'])})")
+        cells = [_gain(e, name, c, times) for c in capitals]
         rows.append([SHORT[name] + (", positions twice as large" if times > 1 else ""), *cells])
     return header, rows
 
@@ -344,8 +377,9 @@ def bias_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
     labels = {
         "published": "as published",
         "only contracts that still trade": "only survivors",
+        "only the most traded of today": "today's most traded",
         "shares and commodities as well": "shares and commodities as well",
-        "only contracts older than 180 days": "older than 180 days",
+        "only contracts older than 180 days": "a rule: older than 180 days",
     }
 
     def cell(found: dict, key: str) -> str:
@@ -373,6 +407,7 @@ def delay_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
 
 
 ROWS = {
+    "factor_trust": trust_rows,
     "factor_confidence": confidence_rows,
     "factor_search": search_rows,
     "factor_figures": figure_rows,

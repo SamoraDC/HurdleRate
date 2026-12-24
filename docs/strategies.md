@@ -200,8 +200,9 @@ policy, and no interval over days can be given. The live service collects the re
   fourth said that no standalone configuration makes money, which is true but for the 17 USD a
   day above. Everything else shown for the holdout is description.
 - **One correction afterwards.** A later review of the code found defects in the simulated
-  exchange, mainly that size displayed at the best price could be used again at every update. The holdout was computed again with the corrected engine and the same model, parameters
-  and hypotheses. These savings moved by at most 0.02 bps: timing from 0.47, 0.34 and 0.52 to 0.46,
+  exchange, mainly that size displayed at the best price could be used again at every update. The
+  holdout was computed again with the corrected engine and the same model, parameters and hypotheses.
+  These savings moved by at most 0.02 bps: timing from 0.47, 0.34 and 0.52 to 0.46,
   0.33 and 0.50, resting at base fees from 1.92, 1.84 and 2.15 to 1.91, 1.83 and 2.15. The first
   results are in commit `75d0db2`.
 - **One day, one number.** Forecasts one second apart overlap and are not independent
@@ -212,6 +213,9 @@ policy, and no interval over days can be given. The live service collects the re
 
 ## Limits
 
+- Three contracts, picked in 2026 among the most traded and before any result was seen. All three
+  survived. Nothing here says that the forecast works as well for smaller coins, or that it would have
+  for coins that are gone.
 - Best bid and ask only. What lies behind them, and hidden orders, cannot be seen.
 - Our orders do not move the simulated market. That is acceptable for 10,000 USD here and
   would not be for a million.
@@ -261,15 +265,15 @@ paying.
 
 Every perpetual against USDT that Binance has listed since 2020, from the same archive: hourly
 bars, every funding payment, and the matching spot pairs. Delisted contracts are included up to
-their last trade, or LUNA and FTT would be missing. Shares, commodities, stablecoins and indices
-are left out.
+their last trade, or LUNA and FTT would be missing: 177 of the 695 are gone by now. Shares,
+commodities, stablecoins and indices are left out.
 
 | | |
 |---|---|
 | Universe | Each day the 100 most traded contracts of the last 30 days, with 30 days of history and at least 5 million dollars a day |
 | Timing | A signal uses prices up to 00:00 UTC. Orders fill at the average price of the hour from 01:00 to 02:00 |
 | Long and short books | Equal dollars and no market exposure, smaller positions in more volatile coins, a seventh renewed each day, scaled to 15% volatility a year |
-| Costs | Taker fee of 5 bps (10 on spot), half the spread, price impact, and funding as it was paid. A contract that ends is closed at its last price |
+| Costs | Taker fee of 5 bps (10 on spot), half the spread, price impact, and funding as it was paid. A contract that ends is closed at the average price of the index over its last half hour, as Binance does it |
 | Capital | One million dollars, constant. Sharpe ratios are above Treasury bills |
 
 Spread and impact depend on the contract and the day. The spread was calibrated on quotes of 173
@@ -316,7 +320,9 @@ quarter on the past only.
   development result does not beat 130 tries by a wide enough margin (DSR 0.70, 0.95 needed),
   and the best strategy of one half of the days is too often a poor one in the other half (PBO
   0.40, at most 0.20 allowed). So the rule cannot promote it, whatever the holdout shows. The
-  holdout is still worth opening, because it measures what is left of the profit today.
+  holdout is still worth opening, because it measures what is left of the profit today. These were the
+  values then. The two corrections below changed them a little, to those [in the
+  table](#does-it-pass).
 - Two checks were made first. A second implementation, written from the description alone by
   someone who had not seen the code, gives the same results: the daily returns of trend, order
   flow, trees and carry trade correlate 1.00, 1.00, 0.98 and 0.92 with ours. It also found that
@@ -331,6 +337,12 @@ quarter on the past only.
   with nothing else changed. In the holdout the primary moved from 11.3% to 11.7% a year, and
   above Treasury bills from 7.2% [−2.5, 17.0] to 7.6% [−2.1, 17.3]. In development it lost 0.1
   points. The first results are in commit `fe095f5`.
+- A second correction followed from a check of the delisted contracts against sources outside the
+  archive (see [which contracts, and when](#which-contracts-and-when)). One contract had ended
+  three weeks early, and all of them are now settled at the average of the index, as the exchange
+  does it, instead of at the last trade. In the holdout the primary lost 0.03 points a year and the
+  learned model 0.4. In development they gained 0.5 and 1.5: the trees react to a small change in
+  their data as they do to other random seeds. The results before it are in commit `cec6b2d`.
 
 ## Results
 
@@ -340,35 +352,35 @@ Net means after every cost. The Sharpe ratios and the interval are above Treasur
 |  | dev, net | Sharpe | holdout, net | above bills [95%] | Sharpe | worst fall |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | *Combinations* |  |  |  |  |  |  |
-| **Blend: learned model, trends, carry trade** | +16.7% | 1.79 | +11.7% | +7.6% [−2, +17] | 0.99 | −6.0% |
-| Blend with fundamentals as a fourth part | +16.0% | 1.93 | +10.5% | +6.4% [−2, +15] | 0.95 | −4.5% |
-| Blend with the plain factor average instead | +15.1% | 1.64 | +9.7% | +5.6% [−4, +15] | 0.76 | −6.7% |
-| Factor model, learned (boosted trees) | +32.7% | 1.91 | +17.6% | +13.5% [−9, +36] | 0.87 | −19.6% |
-| Factor model, linear premia | +10.5% | 0.50 | +23.1% | +19.0% [+1, +37] | 1.37 | −11.3% |
+| **Blend: learned model, trends, carry trade** | +17.2% | 1.86 | +11.7% | +7.6% [−2, +17] | 0.99 | −5.7% |
+| Blend with fundamentals as a fourth part | +16.4% | 1.99 | +10.5% | +6.4% [−2, +15] | 0.95 | −4.6% |
+| Blend with the plain factor average instead | +15.1% | 1.64 | +9.8% | +5.8% [−4, +15] | 0.78 | −6.7% |
+| Factor model, learned (boosted trees) | +34.2% | 2.01 | +17.2% | +13.1% [−9, +35] | 0.85 | −19.7% |
+| Factor model, linear premia | +10.5% | 0.50 | +23.0% | +19.0% [+1, +37] | 1.37 | −11.3% |
 | Factor model, plain average | +14.0% | 0.77 | +16.9% | +12.9% [−5, +31] | 0.96 | −12.4% |
 | *Momentum and trend* |  |  |  |  |  |  |
 | Momentum, three weeks | +3.3% | 0.05 | +3.1% | −1.0% [−17, +15] | −0.08 | −14.2% |
-| Distance to the four-week high | +3.3% | 0.05 | +9.2% | +5.1% [−11, +21] | 0.40 | −15.8% |
-| Technical trend indicators | +8.0% | 0.37 | +15.2% | +11.1% [−6, +28] | 0.84 | −16.2% |
-| Market or cash, by its trend | +39.6% | 0.99 | +11.7% | +7.7% [−26, +42] | 0.31 | −21.2% |
+| Distance to the four-week high | +3.3% | 0.05 | +9.1% | +5.0% [−11, +21] | 0.40 | −15.7% |
+| Technical trend indicators | +8.0% | 0.37 | +15.1% | +11.0% [−6, +28] | 0.84 | −16.2% |
+| Market or cash, by its trend | +39.6% | 0.99 | +11.8% | +7.7% [−26, +42] | 0.31 | −21.2% |
 | Trend of each coin, 28 days | +20.4% | 1.18 | +10.9% | +6.8% [−13, +26] | 0.45 | −15.1% |
-| Trend of each coin, 7 to 56 days | +19.1% | 1.05 | +15.8% | +11.8% [−7, +31] | 0.78 | −12.0% |
+| Trend of each coin, 7 to 56 days | +19.1% | 1.05 | +15.8% | +11.7% [−7, +31] | 0.78 | −12.0% |
 | *Other factors* |  |  |  |  |  |  |
-| Low funding | +10.1% | 0.48 | +20.3% | +16.2% [−1, +34] | 1.17 | −20.3% |
+| Low funding | +10.1% | 0.48 | +20.3% | +16.3% [−1, +34] | 1.18 | −20.3% |
 | Low volatility | −8.7% | −0.76 | +0.5% | −3.6% [−22, +14] | −0.26 | −28.2% |
 | No extreme day | −14.1% | −1.15 | −25.3% | −29.4% [−47, −12] | −2.08 | −63.1% |
-| Buying pressure by takers | +21.0% | 1.20 | +19.9% | +15.8% [−2, +34] | 1.10 | −11.3% |
+| Buying pressure by takers | +21.0% | 1.20 | +19.8% | +15.7% [−2, +34] | 1.09 | −11.3% |
 | *Fundamentals* |  |  |  |  |  |  |
-| Fundamentals, average of three factors | +10.1% | 0.52 | +6.2% | +2.2% [−16, +20] | 0.15 | −16.5% |
+| Fundamentals, average of three factors | +10.0% | 0.51 | +6.3% | +2.2% [−16, +20] | 0.15 | −16.5% |
 | Value: fees to market cap | −11.6% | −0.98 | +1.6% | −2.4% [−21, +17] | −0.16 | −25.1% |
 | Growth of fees | +8.0% | 0.19 | −2.9% | −7.0% [−25, +11] | −0.49 | −31.4% |
-| Few new coins issued | +9.8% | 0.50 | +9.9% | +5.8% [−12, +24] | 0.41 | −19.1% |
+| Few new coins issued | +9.8% | 0.49 | +9.9% | +5.9% [−12, +24] | 0.41 | −19.1% |
 | *Mean reversion* |  |  |  |  |  |  |
-| Mean reversion, one week | −16.8% | −1.30 | −21.0% | −25.1% [−42, −8] | −1.95 | −79.5% |
+| Mean reversion, one week | −16.8% | −1.30 | −21.0% | −25.1% [−42, −8] | −1.95 | −79.2% |
 | Mean reversion, one day, quiet volume | −56.4% | −4.66 | −32.2% | −36.2% [−50, −22] | −3.43 | −78.6% |
 | *Carry trade* |  |  |  |  |  |  |
 | Carry trade, BTC and ETH | +10.5% | 5.30 | +1.3% | −2.7% [−3, −2] | −5.37 | −0.5% |
-| Carry trade, ten coins | +9.2% | 4.02 | +0.3% | −3.8% [−5, −3] | −4.30 | −1.4% |
+| Carry trade, ten coins | +9.2% | 4.02 | +0.6% | −3.4% [−5, −2] | −3.12 | −1.3% |
 | *For comparison* |  |  |  |  |  |  |
 | Holding the market | +46.5% | 0.58 | −8.5% | −12.6% [−91, +66] | −0.20 | −86.2% |
 <!-- /RESULT -->
@@ -397,14 +409,16 @@ Net means after every cost. The Sharpe ratios and the interval are above Treasur
 <!-- RESULT factor_gate -->
 |  | Sharpe, dev | DSR | PBO | holdout above bills [95%] | verdict |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| **Blend: learned model, trends, carry trade** | 1.79 | 0.69 | 0.40 | +7.6% [−2, +17] | rejected |
-| Factor model, learned (boosted trees) | 1.91 | 0.75 | 0.40 | +13.5% [−9, +36] | rejected |
-| Blend with fundamentals as a fourth part | 1.93 | 0.77 | 0.40 | +6.4% [−2, +15] | rejected |
-| Fundamentals, average of three factors | 0.52 | 0.05 | 0.40 | +2.2% [−16, +20] | rejected |
+| **Blend: learned model, trends, carry trade** | 1.86 | 0.73 | 0.35 | +7.6% [−2, +17] | rejected |
+| Factor model, learned (boosted trees) | 2.01 | 0.81 | 0.35 | +13.1% [−9, +35] | rejected |
+| Blend with fundamentals as a fourth part | 1.99 | 0.80 | 0.35 | +6.4% [−2, +15] | rejected |
+| Fundamentals, average of three factors | 0.51 | 0.05 | 0.35 | +2.2% [−16, +20] | rejected |
 <!-- /RESULT -->
 
 No. The two conditions on development data were known to fail before the holdout was opened. The
-third fails as well: above Treasury bills the interval of the primary includes zero.
+third fails as well: above Treasury bills the interval of the primary includes zero. The PBO of this
+table compares all 24 strategies with each other. [Further down](#how-much-of-this-is-the-search) it is
+measured for the whole search and for the settings of each idea.
 
 ### Year by year
 
@@ -413,14 +427,14 @@ Net return a year, and in brackets the Sharpe ratio above Treasury bills.
 <!-- RESULT factor_years -->
 |  | Blend: learned model, trends, carry trade | Factor model, learned (boosted trees) | Trend of each coin, 7 to 56 days | Carry trade, ten coins | Factor model, plain average |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 2020 |  |  | +47.4% (2.6) | +11.6% (9.2) | +99.4% (5.4) |
-| 2021 | +18.6% (2.5) | +38.3% (2.3) | +28.2% (1.9) | +24.6% (9.4) | +28.3% (2.0) |
-| 2022 | +19.5% (2.7) | +44.3% (2.9) | +12.6% (0.8) | −0.2% (−1.3) | −2.8% (−0.2) |
-| 2023 | +17.0% (2.3) | +32.2% (2.1) | +14.8% (0.9) | +1.8% (2.6) | +4.4% (0.3) |
-| 2024, first half | +8.6% (1.0) | +4.8% (0.3) | +8.3% (0.5) | +10.9% (8.2) | −4.7% (−0.4) |
-| 2024, second half | +6.2% (0.8) | −1.8% (−0.1) | +15.0% (1.0) | +3.7% (2.2) | +35.5% (2.2) |
-| 2025 | +13.4% (1.8) | +32.8% (2.2) | +6.9% (0.5) | −0.6% (−1.2) | +28.6% (2.2) |
-| 2026 | +12.8% (1.6) | +11.6% (0.8) | +26.1% (1.7) | −0.5% (−1.3) | −6.1% (−0.5) |
+| 2020 |  |  | +47.4% (2.7) | +11.6% (9.2) | +99.4% (5.4) |
+| 2021 | +18.5% (2.5) | +37.8% (2.3) | +28.2% (1.9) | +24.6% (9.4) | +28.3% (2.0) |
+| 2022 | +20.0% (2.8) | +45.8% (3.0) | +12.6% (0.8) | −0.2% (−1.3) | −2.7% (−0.2) |
+| 2023 | +17.5% (2.4) | +33.9% (2.2) | +14.8% (0.9) | +1.8% (2.6) | +4.4% (0.3) |
+| 2024, first half | +9.6% (1.1) | +7.9% (0.5) | +8.3% (0.5) | +10.9% (8.2) | −4.7% (−0.4) |
+| 2024, second half | +5.8% (0.8) | −3.2% (−0.2) | +15.0% (1.0) | +3.7% (2.2) | +35.6% (2.3) |
+| 2025 | +13.4% (1.8) | +32.2% (2.2) | +6.9% (0.5) | +0.2% (0.1) | +28.6% (2.2) |
+| 2026 | +12.9% (1.6) | +12.0% (0.8) | +26.1% (1.7) | −0.5% (−1.3) | −6.1% (−0.5) |
 <!-- /RESULT -->
 
 No part is steady. The blend made 17% to 20% a year until the end of 2023 and 6% to 13% since. The
@@ -436,10 +450,10 @@ Mean rank of the coins that the model likes best and least, a fifth of the unive
 | mean rank, −1 to +1 | bought, dev | sold, dev | bought, holdout | sold, holdout |
 | --- | ---: | ---: | ---: | ---: |
 | Funding, last week | −0.19 | +0.20 | −0.11 | +0.16 |
-| Buying pressure on the perpetual, four weeks | +0.23 | −0.17 | +0.28 | −0.14 |
-| Buying pressure on the coin, four weeks | +0.19 | −0.18 | +0.18 | −0.15 |
+| Buying pressure on the perpetual, four weeks | +0.23 | −0.17 | +0.29 | −0.14 |
+| Buying pressure on the coin, four weeks | +0.20 | −0.18 | +0.18 | −0.15 |
 | Return, four weeks | +0.19 | −0.06 | +0.18 | −0.10 |
-| Return, one week | +0.09 | +0.08 | +0.11 | −0.01 |
+| Return, one week | +0.09 | +0.07 | +0.11 | −0.00 |
 | Volatility, four weeks | +0.07 | +0.01 | +0.12 | +0.10 |
 <!-- /RESULT -->
 
@@ -450,9 +464,9 @@ single factor cannot is shown by the coins' return over the next week beyond the
 <!-- RESULT factor_rises -->
 | return last week | low buying, dev | middle buying, dev | high buying, dev | low buying, holdout | middle buying, holdout | high buying, holdout |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| low | −0.19% | +0.21% | −0.02% | −0.60% | −0.57% | −0.83% |
+| low | −0.19% | +0.21% | −0.01% | −0.60% | −0.57% | −0.83% |
 | middle | −0.54% | +0.03% | +0.13% | −0.23% | −0.20% | +0.29% |
-| high | −0.92% | −0.23% | +0.52% | −0.19% | +0.23% | +0.95% |
+| high | −0.93% | −0.23% | +0.52% | −0.19% | +0.23% | +0.94% |
 <!-- /RESULT -->
 
 In both periods a rise with buyers behind it went on, and a rise without them was given back in
@@ -464,10 +478,10 @@ cases away.
 <!-- RESULT factor_costs -->
 | holdout, a year | price | funding | fees | spread | impact | net | traded a day |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Blend: learned model, trends, carry trade | +13.1% | +1.4% | −1.7% | −0.5% | −0.6% | +11.7% | 9% |
-| Factor model, learned (boosted trees) | +21.5% | +2.2% | −3.4% | −1.1% | −1.8% | +17.6% | 18% |
+| Blend: learned model, trends, carry trade | +13.0% | +1.4% | −1.7% | −0.5% | −0.6% | +11.7% | 9% |
+| Factor model, learned (boosted trees) | +21.0% | +2.3% | −3.4% | −1.1% | −1.7% | +17.2% | 18% |
 | Trend of each coin, 7 to 56 days | +17.1% | +0.9% | −1.5% | −0.3% | −0.4% | +15.8% | 8% |
-| Carry trade, ten coins | +0.7% | +1.0% | −0.2% | −0.1% | −1.0% | +0.3% | 1% |
+| Carry trade, ten coins | +1.0% | +1.0% | −0.2% | −0.1% | −1.0% | +0.6% | 1% |
 <!-- /RESULT -->
 
 The learned model by the size of the contract:
@@ -475,9 +489,9 @@ The learned model by the size of the contract:
 <!-- RESULT factor_sizes -->
 | net, a year, by place in the volume ranking | dev | holdout |
 | --- | ---: | ---: |
-| 1 to 20 | +8.2% | +3.9% |
-| 21 to 50 | +5.5% | +1.8% |
-| 51 to 100 | +21.4% | +12.9% |
+| 1 to 20 | +8.1% | +3.3% |
+| 21 to 50 | +5.8% | +2.3% |
+| 51 to 100 | +22.5% | +12.5% |
 <!-- /RESULT -->
 
 ### What it depends on
@@ -487,24 +501,24 @@ Each line changes one choice. None of them was a candidate.
 <!-- RESULT factor_variants -->
 | Sharpe ratio | blend, dev | blend, holdout | learned model, dev | learned model, holdout |
 | --- | ---: | ---: | ---: | ---: |
-| registered | 1.79 | 0.99 | 1.91 | 0.87 |
-| costs doubled | 1.25 | 0.62 | 1.29 | 0.48 |
-| costs tripled | 0.71 | 0.26 | 0.68 | 0.08 |
-| no costs | 2.33 | 1.35 | 2.52 | 1.27 |
-| 100 thousand dollars | 1.88 | 1.04 | 2.04 | 0.95 |
-| 10 million dollars | 1.54 | 0.82 | 1.42 | 0.63 |
-| 50 million dollars | 1.02 | 0.58 | 0.77 | 0.34 |
-| held 1 day | 1.09 | 0.01 | 0.58 | −0.49 |
-| held 3 days | 1.68 | 0.46 | 1.60 | 0.51 |
-| held 14 days | 1.26 | 1.11 | 1.53 | 0.77 |
-| held 28 days | 0.93 | 0.68 | 1.23 | 0.60 |
-| dollar neutral only | 1.76 | 0.97 | 1.92 | 0.87 |
-| same size for every coin | 1.63 | 0.96 | 1.65 | 0.81 |
-| traded at 00:00 | 1.94 | 1.05 | 2.08 | 0.97 |
-| traded at 04:00 | 1.64 | 0.98 | 1.75 | 0.88 |
-| traded at 12:00 | 1.38 | 0.99 | 1.47 | 0.78 |
-| 50 contracts | 1.37 | 0.13 | 1.29 | −0.39 |
-| 200 contracts | 2.00 | 2.00 | 2.15 | 2.15 |
+| registered | 1.86 | 0.99 | 2.01 | 0.85 |
+| costs doubled | 1.32 | 0.62 | 1.40 | 0.45 |
+| costs tripled | 0.78 | 0.26 | 0.78 | 0.05 |
+| no costs | 2.40 | 1.35 | 2.62 | 1.25 |
+| 100 thousand dollars | 1.95 | 1.04 | 2.14 | 0.93 |
+| 10 million dollars | 1.61 | 0.82 | 1.51 | 0.61 |
+| 50 million dollars | 1.08 | 0.58 | 0.83 | 0.36 |
+| held 1 day | 1.15 | 0.07 | 0.66 | −0.41 |
+| held 3 days | 1.76 | 0.50 | 1.71 | 0.55 |
+| held 14 days | 1.32 | 1.13 | 1.62 | 0.78 |
+| held 28 days | 0.98 | 0.69 | 1.32 | 0.60 |
+| dollar neutral only | 1.82 | 0.97 | 2.00 | 0.85 |
+| same size for every coin | 1.69 | 0.96 | 1.73 | 0.78 |
+| traded at 00:00 | 1.95 | 1.02 | 2.09 | 0.91 |
+| traded at 04:00 | 1.66 | 0.99 | 1.77 | 0.87 |
+| traded at 12:00 | 1.40 | 1.09 | 1.48 | 0.89 |
+| 50 contracts | 1.45 | 0.08 | 1.42 | −0.49 |
+| 200 contracts | 2.02 | 1.95 | 2.19 | 2.07 |
 <!-- /RESULT -->
 
 The result survives doubled costs, another hour of the day, other weights and a slower book. It
@@ -512,6 +526,307 @@ does not survive a smaller universe: with the 50 most traded contracts almost no
 the holdout, while with 200 the blend is better in both periods. The profit sits in the smaller
 coins, where costs are hardest to know. That the wider universe did well is a lead for the next
 test and not a result of this one, because it was one of 17 checks.
+
+## How much of this is the search?
+
+**Question.** The primary strategy was chosen among about 130 configurations. Would the best of so
+many worthless ones have looked as good? And did the choice of contracts flatter it?
+
+**Answer.** The blend and the learned model pass the strictest test we could think of, but only just: if
+none of 272 configurations earned anything, the best of them would still look this good about four times
+in a hundred. Settings that are just as sensible would make that two to fourteen times for the blend.
+Buying pressure and trends made money in both periods, but not enough to exclude luck. Momentum, mean
+reversion and fundamentals have nothing to show. The contracts were chosen without hindsight, and that
+matters: on the list of today the learned model would have seemed to make 30% a year in the holdout
+instead of 17%.
+
+How to judge was committed before the first of these numbers was computed (`04dda33`, `d39c56c`), and
+by then the holdout had been opened. Some things came later: the bias test, dearer trading, what the
+market explains, and the row for 200 contracts. An audit by an AI agent that was asked to break this
+section found no information from the future, but it found the cross-validation judged over an easier
+period, a PBO over fewer days than it said, and several sentences that said too much. All of that is
+corrected here.
+
+### The search, repeated
+
+`orpflow trials` puts the search together again, with the settings next to it that could as well have
+been chosen, over all six years: 272 configurations in twelve families. Their daily returns are in
+`reports/research/factors_trials.parquet`. Four fundamentals are missing, because their data were not
+kept: revenue, value locked and its growth, and size. The best of them had a Sharpe ratio of 1.0 in
+development, which is not near the top.
+
+<!-- RESULT factor_search -->
+| the whole search |  |
+| --- | ---: |
+| Configurations | 272 |
+| By chance as good as this many independent ones | 62 |
+| PBO, July 2021 to June 2024, 1095 days | 0.24 |
+| PBO, July 2021 to November 2026, 1978 days | 0.07 |
+| The two with the days cut in other ways | 0.04 to 0.37; 0.06 to 0.17 |
+| The best of one half of all days loses on the other half | 0.07 |
+| Its Sharpe ratio where it was picked, and on the other half | 2.24, 1.80 |
+| Rank correlation of Sharpe ratios, development with holdout | 0.61 |
+| The same among blends and learned models only | −0.15 |
+| Holdout Sharpe ratio that goes with 2 in development | 0.47 |
+<!-- /RESULT -->
+
+PBO is the probability of backtest overfitting [3]. The days are cut into 16 blocks, the best
+configuration of one half is picked, and it counts as overfitted if it does no better than the median
+on the other days. It depends on where the days begin, because some families had a much better 2020
+than others, so the table shows that as well.
+
+Ideas that did badly before June 2024 went on doing badly, and that is most of the correlation between
+the two periods. Among the blends and learned models there is none: which of the good ones was best was
+luck. A Sharpe ratio of 2 in development went with 0.5 later.
+
+### Strategy by strategy
+
+<!-- RESULT factor_confidence -->
+|  | settings tried | PBO | picked one loses | Sharpe, dev | DSR | DSR, effective | Sharpe, holdout | p, dev | p, holdout | p, all days |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Blend | 33 | 0.08 | 0.00 | 1.86 | 0.64 | 0.81 | 0.99 | 0.057 | 0.065 | 0.035 |
+| Blend, 200 contracts † | 33 | 0.08 | 0.00 | 2.02 | 0.74 | 0.88 | 1.95 | 0.028 |  |  |
+| Learned model | 26 | 0.32 | 0.00 | 2.01 | 0.73 | 0.87 | 0.85 | 0.028 | 0.118 | 0.036 |
+| Linear model | 9 | 0.80 | 0.59 | 0.50 | 0.03 | 0.08 | 1.37 | 1.000 | 0.015 | 0.797 |
+| Plain average | 9 | 0.80 | 0.59 | 0.77 | 0.08 | 0.19 | 0.96 | 0.993 | 0.094 | 0.877 |
+| Buying pressure | 25 | 0.42 | 0.04 | 1.20 | 0.29 | 0.49 | 1.09 | 0.488 | 0.040 | 0.157 |
+| Trends | 20 | 0.50 | 0.14 | 1.05 | 0.20 | 0.37 | 0.78 | 0.687 | 0.111 | 0.465 |
+| Fundamentals | 21 | 0.56 | 0.22 | 0.51 | 0.03 | 0.09 | 0.15 | 1.000 | 0.401 | 1.000 |
+| Momentum | 24 | 0.65 | 0.52 | 0.05 | 0.00 | 0.01 | −0.08 | 1.000 | 0.557 | 1.000 |
+| Low funding | 9 | 0.88 | 0.27 | 0.48 | 0.03 | 0.08 | 1.18 | 1.000 | 0.035 | 0.919 |
+| Carry trade | 10 | 0.00 | 0.02 | 4.02 | 1.00 | 1.00 | −3.12 | 0.596 | 1.000 | 0.994 |
+| Mean reversion | 13 | 0.00 | 1.00 | −1.30 | 0.00 | 0.00 | −1.95 | 1.000 | 0.992 | 1.000 |
+<!-- /RESULT -->
+
+† Found by a check of the primary that included the holdout. What the holdout says for it was the
+reason to look at it, so its values with holdout days are left out. Only new months can confirm it.
+
+- **PBO** compares the settings of one family. Near one half it says that they are all the same and that
+  fine-tuning is luck. It does not say that the strategy is worthless: that is what the next column
+  shows, the share of cases in which the picked setting earned less than Treasury bills on the other
+  days. Trials that begin after July 2021 are left out of both.
+- **DSR** is the deflated Sharpe ratio [2] against all trials. Many of them are alike, and by chance they
+  do as well as 62 independent ones, which gives the second value. The rule asks for 0.95. Luck
+  is measured by the sampling error of a Sharpe ratio. The paper measures it by how much the trials
+  differ. Here they range from a carry trade to a daily reversal that loses half of its money a year,
+  the bar becomes a Sharpe ratio of 4.0, and every strategy that still earns something gets 0.00.
+- **p** is the chance that the best of all trials would look this good if none of them earned anything
+  [18], which needs no guess about how alike they are. The last column uses all six years, as if the
+  holdout had been searched as well. The one before it is the holdout alone, without any correction:
+  a fair test only for the blend, the one strategy that was named in advance. Its two samples together
+  give 0.025.
+
+The two values below 0.05 are narrow passes. How the bootstrap is set up hardly moves them, but details
+of the strategy do. Traded at another hour of the day or with other weights, the blend gets 0.02 to 0.14
+and the learned model 0.02 to 0.26. Before the second correction of the data both had 0.05. Buying
+pressure owes much to its first months: counted from July 2021, where the learned model begins, its value
+rises to 0.76.
+
+The carry trade shows why one number is not enough. Its development returns had a DSR of 1.00, because
+the DSR takes days as independent. Funding stays high or low for months, and with that in mind its
+p-value is 0.60. It has lost against Treasury bills ever since.
+
+### Attempts to break the learned model
+
+<!-- RESULT factor_attempts -->
+| learned model, 2021 to 2026 | Sharpe before trading costs | after all costs |
+| --- | ---: | ---: |
+| As traded: fitted on the past | 2.25 | 1.49 |
+| 9 histories put together from other fits | 2.02 [1.71, 2.23] | 1.36 [1.08, 1.54] |
+| 45 pairs of periods that were left out | 2.07 [−0.00, 3.82] | 1.31 [−0.57, 3.33] |
+| 40 models fitted on a shuffled target | 0.06 [−0.89, 1.32] | −1.05 [−1.97, 0.32] |
+<!-- /RESULT -->
+
+Nothing in the machinery earns money by itself. With a shuffled target the middle model has a Sharpe
+ratio of 0.06 before trading costs, and none of the 40 comes near the real one. Fitted without the days on
+which it is judged, the model does a little worse than it did as traded, and beats Treasury bills in 44 of
+45 cases.
+
+- **Shuffled target.** The same model, fitted on returns that were handed to the wrong contracts. What
+  it earns is a mistake in the machinery.
+- **Other fits.** Combinatorial purged cross-validation [19]: the days on which the model trades are
+  cut into ten parts, the model is fitted without two of them and forecasts those, for all 45 choices.
+  Days whose week overlaps with a part that was left out are not used, nor are the four weeks after it.
+- **Later data.** Development was first computed with no later day in memory. With all six years loaded,
+  every daily result of every strategy comes out the same, to the last published digit.
+- **Delays.** What leaked from the next day would be gone if the trade came a day late.
+
+<!-- RESULT factor_delays -->
+| Sharpe ratio, traded later by | on time | 1 day | 2 days | 3 days | 5 days | 7 days | 14 days |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Blend | 1.47 | 1.25 | 1.17 | 1.07 | 0.71 | 0.20 | −0.25 |
+| Blend, 200 contracts † | 1.99 | 1.76 | 1.68 | 1.58 | 1.23 | 0.79 | 0.35 |
+| Learned model | 1.49 | 1.26 | 1.11 | 0.95 | 0.59 | 0.18 | −0.19 |
+| Buying pressure | 1.22 | 0.95 | 0.69 | 0.53 | 0.41 | 0.52 | 0.63 |
+| Trends | 1.00 | 0.92 | 0.96 | 0.99 | 0.87 | 0.49 | 0.07 |
+<!-- /RESULT -->
+
+- **Dearer trading.** Small coins are hard to price, so here is what would be left if every fee, spread
+  and price impact were larger than the model says.
+
+<!-- RESULT factor_cost_scales -->
+| holdout, net a year (Sharpe ratio) | costs as modelled | 2 times as high | 3 times as high | 5 times as high |
+| --- | ---: | ---: | ---: | ---: |
+| Blend | +11.7% (0.99) | +8.8% (0.62) | +6.0% (0.26) | +0.4% (−0.47) |
+| Blend, 200 contracts † | +19.2% (1.95) | +15.8% (1.51) | +12.4% (1.07) | +5.6% (0.19) |
+| Learned model | +17.2% (0.85) | +11.0% (0.45) | +4.9% (0.05) | −7.4% (−0.75) |
+| Buying pressure | +19.8% (1.09) | +13.3% (0.64) | +6.8% (0.19) | −6.2% (−0.71) |
+| Trends | +15.8% (0.78) | +13.6% (0.64) | +11.4% (0.49) | +7.0% (0.20) |
+<!-- /RESULT -->
+
+### Which contracts, and when
+
+A backtest also flatters its strategy if it knows which coins would survive, or if it is run on the
+coins that are popular today. Here every day has its own universe, made from the contracts that were
+trading and their volume until then. A contract that ended stays in until its last trade.
+
+<!-- RESULT factor_facts -->
+| on the first day of | 2021 | 2022 | 2023 | 2024 | 2025 | 2026 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| contracts in the universe | 68 | 100 | 100 | 100 | 100 | 100 |
+| of them gone by November 2026 | 17 | 27 | 20 | 14 | 8 | 2 |
+<!-- /RESULT -->
+
+To see what that is worth, the same strategies were run with one thing changed at a time, the learned
+model fitted again each time:
+
+<!-- RESULT factor_bias -->
+| net a year, dev / holdout | as published | only survivors | today's most traded | shares and commodities as well | a rule: older than 180 days | 10% lost on every contract that ends |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Blend | +17.2% / +11.7% | +16.5% / +12.0% | +12.3% / +13.0% | +16.3% / +10.5% | +11.8% / +10.6% | +17.1% / +11.1% |
+| Learned model | +34.2% / +17.2% | +34.1% / +20.5% | +17.1% / +30.3% | +31.7% / +14.0% | +17.8% / +18.3% | +33.9% / +16.8% |
+| Linear model | +10.5% / +23.0% | +8.9% / +25.4% | −5.4% / +43.3% | +10.6% / +19.6% | −19.5% / +28.3% | +10.1% / +22.8% |
+| Buying pressure | +21.0% / +19.8% | +17.8% / +22.4% | +16.7% / +21.6% | +21.5% / +17.0% | +3.8% / +16.4% | +20.6% / +19.3% |
+| Trends | +19.1% / +15.8% | +16.6% / +14.4% | +21.7% / +7.0% | +19.1% / +15.6% | +18.9% / +11.2% | +19.1% / +15.7% |
+| Fundamentals | +10.0% / +6.3% | +10.4% / +7.9% | +7.8% / +6.9% | +9.9% / −1.1% | +10.5% / +7.7% | +9.7% / +5.7% |
+| Momentum | +3.3% / +3.1% | −1.0% / +3.7% | +16.1% / +12.5% | +3.1% / +3.8% | −1.8% / +2.5% | +3.1% / +2.8% |
+| Blend, 200 contracts † | +18.2% / +19.2% | +17.4% / +21.8% |  |  |  | +17.8% / +18.5% |
+<!-- /RESULT -->
+
+Two of the columns are the classic mistakes. With the hundred most traded contracts of today, the
+learned model seems to make 30% a year in the holdout instead of 17%, the linear model 43% instead of
+23%, and momentum, which is worth nothing, 13% to 16%. Dropping only the contracts that are gone does
+less harm here, because the books sell as much as they buy, and a coin on its way out is a good one to
+sell. It adds up to three points a year in the holdout and takes some away in development.
+
+Two are choices. Shares and commodities were left out before the first strategy was run (`c900014`),
+and that helped: with them the blend would have made 10.5% in the holdout. And a rule that only takes
+contracts older than 180 days halves what the learned model made in development, mostly because it has
+less to learn from: in 2020 two contracts in three were younger than that. Buying pressure loses most of
+its development gain. In the holdout this rule matters less.
+
+The last column charges 10% more on every position that is open when a contract ends. It costs the blend
+half a point a year in the holdout. Contracts that are gone by now brought 1.9 of its 17.2 points in development and
+none of its 11.7 in the holdout, so nothing hangs on them.
+
+- **Is the list complete?** 122 delistings were looked up in announcements and news. None was missing,
+  and one ended on the wrong day, which is corrected. For 8 of the 177 ended contracts no source was
+  found.
+- **Who decided what is a coin?** Shares, commodities and indices were left out by hand, for what they are
+  and not for how they did. Three shares that use the tickers of former coins would have entered in
+  December 2026. They were left out before any day of that month was looked at.
+- **Fundamentals have a bias that cannot be removed.** The source of the fees knows them for 28% of the
+  universe among coins that still trade and for 8% among those that are gone. What is known about a coin
+  today depends on its survival.
+- **Binance itself is a survivor.** Its data say nothing about the exchanges that failed.
+
+### A machine that only knows the past
+
+Three rules that decide on the first day of each month, from past results alone, what to hold of ten
+families. Of a family they hold all configurations in equal parts, so that nobody has to pick one.
+
+<!-- RESULT factor_machines -->
+|  | net, a year | above bills [95%] | Sharpe | largest fall | Sharpe, holdout |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Equal parts of every family that has earned something | +7.2% | +3.3% [−2, +9] | 0.51 | −7.7% | 0.91 |
+| The largest gain within the limits on risk | +18.5% | +14.6% [−0, +30] | 0.88 | −18.3% | 0.99 |
+| The best single configuration so far | +2.7% | −1.2% [−2, −0] | −1.84 | −0.8% | −5.37 |
+<!-- /RESULT -->
+
+The machine that looks for the largest gain made 18.5% a year since November 2021, and in the holdout it
+did as well for its risk as the blend. So the result does not hang on the hindsight of whoever mixed the
+blend, although the families themselves were chosen by a person. The naive rule put everything into the
+configuration with the best record. That was the carry trade in BTC and ETH in every single month, long
+after it had stopped paying: overfitting, automated.
+
+### Risk
+
+<!-- RESULT factor_figures -->
+| dev / holdout | Blend | Blend, 200 contracts † | Learned model | Linear model | Buying pressure | Trends | Fundamentals | Momentum |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Net return, a year | +17.2% / +11.7% | +18.2% / +19.2% | +34.2% / +17.2% | +10.5% / +23.0% | +21.0% / +19.8% | +19.1% / +15.8% | +10.0% / +6.3% | +3.3% / +3.1% |
+| Volatility, a year | 7.5% / 7.7% | 7.4% / 7.8% | 15.4% / 15.4% | 15.3% / 13.9% | 15.4% / 14.4% | 15.8% / 15.0% | 14.4% / 14.2% | 14.4% / 12.6% |
+| Sharpe ratio, above bills | 1.86 / 0.99 | 2.02 / 1.95 | 2.01 / 0.85 | 0.50 / 1.37 | 1.20 / 1.09 | 1.05 / 0.78 | 0.51 / 0.15 | 0.05 / −0.08 |
+| Sortino ratio, above bills | 2.98 / 1.48 | 3.21 / 3.12 | 3.19 / 1.23 | 0.74 / 2.07 | 1.82 / 1.62 | 1.57 / 1.19 | 0.72 / 0.21 | 0.07 / −0.11 |
+| Calmar ratio | 4.11 / 2.05 | 3.97 / 4.53 | 2.28 / 0.87 | 0.43 / 2.03 | 1.39 / 1.76 | 1.48 / 1.32 | 0.39 / 0.38 | 0.08 / 0.22 |
+| Largest fall | −4.2% / −5.7% | −4.6% / −4.2% | −15.0% / −19.7% | −24.6% / −11.3% | −15.1% / −11.3% | −12.9% / −12.0% | −25.4% / −16.5% | −43.4% / −14.2% |
+| Longest time below a high, days | 86 / 167 | 93 / 87 | 156 / 256 | 660 / 179 | 209 / 149 | 217 / 197 | 600 / 403 | 1138 / 347 |
+| Worst month | −2.3% / −4.1% | −3.7% / −3.3% | −5.0% / −11.6% | −13.2% / −7.5% | −10.4% / −5.8% | −5.8% / −4.3% | −11.8% / −7.2% | −14.3% / −9.0% |
+| Best month | +4.2% / +5.2% | +5.2% / +6.1% | +10.1% / +9.9% | +10.4% / +11.0% | +12.3% / +6.6% | +10.4% / +9.3% | +9.3% / +7.1% | +12.6% / +5.2% |
+| Months with a gain | 72% / 69% | 78% / 83% | 69% / 62% | 62% / 66% | 67% / 72% | 71% / 59% | 62% / 59% | 53% / 48% |
+| One day in twenty loses more than | 0.52% / 0.60% | 0.58% / 0.54% | 1.17% / 1.15% | 1.15% / 1.07% | 1.18% / 1.01% | 1.21% / 1.20% | 1.21% / 1.20% | 1.14% / 1.04% |
+| and then on average | 0.75% / 0.85% | 0.76% / 0.81% | 1.55% / 1.83% | 1.67% / 1.54% | 1.71% / 1.65% | 1.79% / 1.58% | 1.77% / 1.78% | 1.67% / 1.52% |
+| Gains for each dollar lost | 1.38 / 1.24 | 1.41 / 1.43 | 1.36 / 1.17 | 1.10 / 1.28 | 1.22 / 1.22 | 1.19 / 1.16 | 1.10 / 1.07 | 1.03 / 1.04 |
+| Correlation with the market | −0.13 / −0.40 | −0.15 / −0.40 | −0.06 / −0.29 | −0.18 / −0.29 | −0.12 / −0.30 | 0.03 / −0.32 | −0.02 / −0.02 | −0.05 / −0.23 |
+| Above bills and not explained by the market, a year | +14.1% / +7.0% | +15.1% / +14.5% | +31.1% / +12.2% | +8.4% / +18.2% | +19.4% / +14.9% | +16.3% / +10.8% | +7.6% / +2.1% | +1.1% / −1.6% |
+| Skewness | 0.49 / 0.12 | 0.34 / 0.35 | 0.23 / −0.13 | 0.22 / 0.09 | 0.20 / −0.13 | 0.20 / 0.40 | −0.25 / −0.10 | −0.13 / −0.27 |
+| Kurtosis (3 is normal) | 5.7 / 5.0 | 5.0 / 6.0 | 4.1 / 5.4 | 5.5 / 7.6 | 5.2 / 6.6 | 5.6 / 5.1 | 5.2 / 6.2 | 6.9 / 5.5 |
+<!-- /RESULT -->
+
+Sharpe and Sortino ratios are above Treasury bills. The Calmar ratio is the net return a year over the
+largest fall. Value at risk and what lies beyond it are for a single day. The factor books hold as many
+dollars long as short on every day, the trends only on average. In the holdout all of them moved a little
+against the market, which fell, but that explains less than one point a year of what they earned.
+
+### What it would have earned
+
+The same strategies with less money. Orders are at least 5 dollars, 20 for ETH and 100 for BTC, as
+Binance announced in November 2023, and whole multiples of that. The capital stays the same: gains are
+withdrawn and losses refilled.
+
+<!-- RESULT factor_accounts -->
+| holdout: gain a year (largest fall) | $10,000 | $100,000 | $500,000 | $1,000,000 |
+| --- | ---: | ---: | ---: | ---: |
+| Blend | +$1,202 (−$538) | +$12,109 (−$5,570) | +$59,149 (−$28,174) | +$116,490 (−$56,885) |
+| Blend, positions twice as large | +$2,428 (−$1,077) | +$24,016 (−$11,163) | +$116,487 (−$56,882) | +$227,963 (−$115,413) |
+| Blend, 200 contracts † | +$1,987 (−$418) | +$19,777 (−$4,234) | +$97,108 (−$21,199) | +$192,386 (−$42,480) |
+| Blend, 200 contracts †, positions twice as large | +$3,923 (−$856) | +$39,298 (−$8,459) | +$192,384 (−$42,480) | +$378,064 (−$85,179) |
+| Learned model | +$1,881 (−$1,942) | +$18,357 (−$19,403) | +$88,452 (−$97,733) | +$171,732 (−$196,509) |
+| Buying pressure | +$2,141 (−$1,063) | +$20,969 (−$10,884) | +$101,561 (−$55,447) | +$198,061 (−$112,512) |
+| Trends | +$1,633 (−$1,182) | +$16,084 (−$11,888) | +$79,696 (−$59,729) | +$158,200 (−$119,920) |
+| Fundamentals | +$714 (−$1,571) | +$6,953 (−$16,032) | +$32,772 (−$81,438) | +$62,543 (−$164,747) |
+| Momentum | +$396 (−$1,391) | +$3,703 (−$14,006) | +$16,707 (−$70,558) | +$30,615 (−$141,974) |
+<!-- /RESULT -->
+
+<!-- RESULT factor_calendar -->
+| blend, gain in dollars | $10,000 | $100,000 | $500,000 | $1,000,000 |
+| --- | ---: | ---: | ---: | ---: |
+| 2021, July to December | +$981 | +$9,737 | +$47,230 | +$92,545 |
+| 2022 | +$2,076 | +$20,550 | +$101,028 | +$199,672 |
+| 2023 | +$1,841 | +$18,236 | +$89,079 | +$175,205 |
+| 2024 | +$829 | +$8,359 | +$39,800 | +$77,139 |
+| 2025 | +$1,341 | +$13,826 | +$67,898 | +$134,253 |
+| 2026, January to November | +$1,249 | +$12,205 | +$60,007 | +$118,396 |
+| Sum | +$8,317 | +$82,913 | +$405,042 | +$797,210 |
+<!-- /RESULT -->
+
+<!-- RESULT factor_outlook -->
+| twelve months, $100,000 | one case in twenty is worse | middle | one in twenty is better | loses money | largest fall, typical (bad) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Blend, as in the holdout | −$1,771 | +$12,043 | +$26,081 | 8% | −$4,938 (−$9,816) |
+| Blend, half of the gain above bills | −$5,788 | +$8,026 | +$22,065 | 17% | −$5,667 (−$11,816) |
+| Blend, positions twice as large, as in the holdout | −$3,739 | +$23,874 | +$52,008 | 8% | −$9,911 (−$19,720) |
+| Blend, positions twice as large, half of the gain above bills | −$13,710 | +$13,904 | +$42,037 | 20% | −$11,810 (−$24,859) |
+<!-- /RESULT -->
+
+- **The amount hardly matters** up to a million dollars. A small account moves the price less, and the
+  smallest orders cost it next to nothing.
+- **More gain without more overfitting comes from size, not from tuning.** Positions twice as large double
+  gain and loss, and leave PBO and DSR as they are. The account then holds 1.3 times its capital on
+  average and 2.4 times at most, so a crash or a failure of the exchange hits twice as hard.
+- **The last table draws years from the holdout.** If the next one is like it, the blend loses money in 8%
+  of the cases. If only half of the gain above bills comes back, in 17%. That half is a precaution and not
+  an estimate, but what was chosen among many tends to do worse later, and not better.
 
 ## Limits of the second study
 
@@ -533,11 +848,14 @@ test and not a result of this one, because it was one of 17 checks.
 ## The next test
 
 Two strategies are named for the months after November 2026: the primary, and the same blend on
-the 200 most traded contracts. Nothing has to run in the meantime. When Binance has published a
-month, this brings the data up to date and judges both on the new days only:
+the 200 most traded contracts. The parts of the blend, the linear model, buying pressure, fundamentals
+and momentum are shown next to them, to see which ideas hold. Nothing has to run in the meantime. When
+Binance has published a month, this brings the data up to date and judges all of them on the new days
+only:
 
 ```bash
 orpflow panel --last-month 2026-12
+orpflow fundamentals
 orpflow follow
 ```
 
@@ -545,8 +863,9 @@ It takes about a quarter of an hour, most of it for fitting the models again.
 
 A closer look at the wider universe, after the holdout had been opened and so only as a hint: its
 learned model keeps a Sharpe ratio above 1 with costs tripled, loses little when every trade is a
-day late, and earns on long and short positions alike. Against it speaks that ten coins out of 628
-bring in more than half of the profit.
+day late, and earns on long and short positions alike. Two things speak against it. Ten coins out of 628
+bring in more than half of the profit. And the contracts beyond the first hundred, which are the whole
+difference, earned 22% a year in the holdout but only 4% in development.
 
 This takes patience. Against zero, a strategy with a Sharpe ratio of 2 needs about one year of new
 days before a 95% interval confirms it, and one with a Sharpe ratio of 1 needs about four.
@@ -588,3 +907,6 @@ days before a 95% interval confirms it, and one with a Sharpe ratio of 1 needs a
     under Realistic Assumptions.* Review of Asset Pricing Studies.
 17. S. He, A. Manela, O. Ross, V. von Wachter (2024). [*Fundamentals of Perpetual
     Futures.*](https://arxiv.org/abs/2212.06888) Preprint.
+18. J. P. Romano, M. Wolf (2016). *Efficient Computation of Adjusted p-Values for Resampling-Based
+    Stepdown Multiple Testing.* Statistics & Probability Letters 113.
+19. M. López de Prado (2018). *Advances in Financial Machine Learning.* Wiley, chapter 12.

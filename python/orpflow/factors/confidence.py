@@ -22,6 +22,11 @@ from orpflow.factors import trials
 from orpflow.factors.report import SPLITS, YEAR, FactorResults
 from orpflow.snooping import Selection, independent_trials, selection, stepdown
 
+# PBO needs a table without gaps. The nine trials that use fees begin in September 2022, and to wait
+# for them would throw away half of development, so whatever begins after this day is left out.
+LATEST_START = np.datetime64("2021-07-31")
+BEST_FAMILIES = ("blend", "learned")
+
 
 @dataclass(frozen=True)
 class Search:
@@ -37,11 +42,17 @@ class Search:
             return np.ones(len(self.days), bool)
         return (self.days < self.border) == (split == "dev")
 
-    def table(self, split: str, family: str | None = None) -> np.ndarray:
-        """Days on which every trial of the family has positions, one column for each trial."""
-        use = [k for k, (f, _) in enumerate(self.keys) if family in (None, f)]
+    def table(self, split: str, family: str | None = None) -> tuple[np.ndarray, np.ndarray]:
+        """Days on which all trials of the family have positions, and one column for each trial."""
+        begin = self.days[np.argmax(np.isfinite(self.excess), axis=0)]
+        use = [
+            k
+            for k, (f, _) in enumerate(self.keys)
+            if family in (None, f) and begin[k] <= LATEST_START
+        ]
         x = self.excess[self.rows(split)][:, use]
-        return x[np.isfinite(x).all(axis=1)]
+        whole = np.isfinite(x).all(axis=1)
+        return self.days[self.rows(split)][whole], x[whole]
 
     def column(self, name: str) -> int:
         return self.keys.index(trials.REGISTERED[name])
@@ -94,9 +105,9 @@ def judge(s: Search) -> dict[str, Verdict]:
         x = {split: s.excess[s.rows(split), k] for split in (*SPLITS, "all")}
         x = {split: v[np.isfinite(v)] for split, v in x.items()}
         out[name] = Verdict(
-            trials=len(s.table("dev", family).T),
-            dev=selection(s.table("dev", family)),
-            whole=selection(s.table("all", family)),
+            trials=sum(f == family for f, _ in s.keys),
+            dev=selection(s.table("dev", family)[1]),
+            whole=selection(s.table("all", family)[1]),
             sharpe={split: stats.sharpe(v) for split, v in x.items()},
             deflated=stats.deflated_sharpe(x["dev"], len(s.keys)),
             deflated_effective=stats.deflated_sharpe(x["dev"], effective),
@@ -114,20 +125,42 @@ class Whole:
 
     trials: int
     independent: float  # as many independent trials would look as good by chance
+    days: dict[str, tuple[np.datetime64, int]]  # first day and number of days behind each PBO
     dev: Selection
     whole: Selection
+    windows: dict[str, tuple[float, float]]  # lowest and highest PBO if the days are cut otherwise
     persistence: float  # rank correlation of Sharpe ratios in development and holdout
-    slope: float  # what a Sharpe ratio one higher in development was worth in the holdout
+    among_the_best: float  # the same within the families that did best
+    after_two: float  # holdout Sharpe ratio that goes with 2 in development, by a fitted line
+    paper_bar: float  # Sharpe ratio that the paper's own form of the DSR asks for
+
+
+def _other_windows(s: Search, split: str) -> tuple[float, float]:
+    """PBO on the days that all trials share, and on all days if a trial starts in cash."""
+    x = s.excess[s.rows(split)]
+    found = [
+        selection(s.table(split)[1]).overfitting,
+        selection(x[np.isfinite(x).all(axis=1)]).overfitting,
+        selection(np.nan_to_num(x)).overfitting,
+    ]
+    return min(found), max(found)
 
 
 def whole(s: Search) -> Whole:
     dev, holdout = (s.excess[s.rows(split)] for split in SPLITS)
     x, y = (np.array([stats.sharpe(c[np.isfinite(c)]) for c in t.T]) for t in (dev, holdout))
+    best = np.array([f in BEST_FAMILIES for f, _ in s.keys])
+    tables = {split: s.table(split) for split in ("dev", "all")}
+    in_errors = stats.expected_max_sharpe(len(s.keys), stats.DAYS_PER_YEAR + 1)
     return Whole(
         trials=len(s.keys),
         independent=independent_trials(dev),
-        dev=selection(s.table("dev")),
-        whole=selection(s.table("all")),
+        days={split: (days[0], len(days)) for split, (days, _) in tables.items()},
+        dev=selection(tables["dev"][1]),
+        whole=selection(tables["all"][1]),
+        windows={split: _other_windows(s, split) for split in tables},
         persistence=float(spearmanr(x, y).statistic),
-        slope=float(np.polyfit(x, y, 1)[0]),
+        among_the_best=float(spearmanr(x[best], y[best]).statistic),
+        after_two=float(np.polyval(np.polyfit(x, y, 1), 2)),
+        paper_bar=float(in_errors * x.std(ddof=1)),
     )

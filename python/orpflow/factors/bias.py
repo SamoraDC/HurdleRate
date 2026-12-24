@@ -1,9 +1,10 @@
 """What the usual mistakes in choosing assets would have made of the same strategies.
 
-A backtest flatters every strategy if it knows which contracts would survive, or if its author
-picked the assets. The study trades on each day what could be traded on that day, and keeps a
-contract that ended until its last trade. Here the same strategies run with one mistake at a time,
-the learned model fitted again each time. The distance to the published result is the bias.
+A backtest is flattered if it knows which contracts would survive, or if it takes the list of
+what is popular today. The study trades on each day what could be traded on that day, and keeps a
+contract that ended until its last trade. Here the same strategies run with one mistake at a
+time, the learned model fitted again each time. The distance to the published result is the bias.
+The last line is no mistake but another rule: it shows what new contracts are worth.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ WORKERS = 3
 MISTAKES = {
     "published": {},
     "only contracts that still trade": {"survivors": True},
+    "only the most traded of today": {"todays_list": True},
     "shares and commodities as well": {"everything": True},
     "only contracts older than 180 days": {"history_days": 180},
 }
@@ -89,11 +91,11 @@ def _measure(s: Study, name: str) -> dict:
         use = (days >= first) & (days <= last) & (np.arange(len(days)) >= r.first)
         excess = r.net - bill_yield(days) / YEAR
         out[split] = {
-            "net": round(float(r.net[use].mean()) * YEAR, 4),
+            "net": round(float(r.net[use].mean()) * YEAR, 6),
             "sharpe": round(stats.sharpe(excess[use]), 3),
-            "worse_end": round(float((r.net + end)[use].mean()) * YEAR, 4),
+            "worse_end": round(float((r.net + end)[use].mean()) * YEAR, 6),
             "sharpe_worse_end": round(stats.sharpe((excess + end)[use]), 3),
-            "from_gone": round(float(each[use][:, gone].sum(axis=1).mean()) * YEAR, 4),
+            "from_gone": round(float(each[use][:, gone].sum(axis=1).mean()) * YEAR, 6),
         }
     return out
 

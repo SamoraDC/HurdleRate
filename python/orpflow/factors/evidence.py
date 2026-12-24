@@ -1,9 +1,10 @@
 """Attempts to break the result: what the learned model finds when there is nothing to find.
 
-* **Placebos.** The model is fitted on a shuffled target. Whatever it earns then comes from the
-  machinery, such as a universe that knows the future, and not from the features.
-* **Cross-validation.** The model is fitted on some parts of the history and judged on the others,
-  for every choice of parts (combinatorial purged cross-validation, Lopez de Prado, 2018).
+* **Placebos.** The model is fitted on a shuffled target. Whatever it earns then is a mistake in the
+  machinery of fitting and trading. It says nothing about the choice of contracts: see ``bias``.
+* **Cross-validation.** The days on which the model trades are cut into parts. It is fitted without
+  some of them and judged on those, for every choice of parts (combinatorial purged
+  cross-validation, Lopez de Prado, 2018).
 * **Later days.** Development was first computed without any later day in memory. If anything looked
   ahead, the same days would come out differently with six years loaded.
 * **Delays.** The same positions, taken days later. What is really known about the next week fades
@@ -67,27 +68,27 @@ def shuffled(y: np.ndarray, seed: int) -> np.ndarray:
 
 
 def parts(first: int, last: int) -> list[slice]:
-    """The history from row ``first`` to ``last``, cut into the parts of the cross-validation."""
+    """The days from row ``first`` to ``last``, cut into the parts of the cross-validation."""
     edges = np.linspace(first, last, CHECKS["groups"] + 1).round().astype(int)
     return [slice(a, b) for a, b in pairwise(edges)]
 
 
-def seen(groups: list[slice], left_out: tuple[int, ...], rows: int) -> np.ndarray:
-    """Days that a fit may use: none whose week touches a part that was left out.
+def seen(groups: list[slice], left_out: tuple[int, ...], first: int, rows: int) -> np.ndarray:
+    """Days from row ``first`` on that a fit may use: none whose week touches a part left out.
 
     The target of a day runs over the following ``horizon + 1`` days. After a part that was left
     out, ``gap_days`` more are dropped, because features look back.
     """
     week = CONFIG["learned"]["horizon_days"] + 1
     use = np.zeros(rows, bool)
-    use[groups[0].start : groups[-1].stop] = True
+    use[first : groups[-1].stop] = True
     for k in left_out:
         use[max(groups[k].start - week, 0) : groups[k].stop + week + CHECKS["gap_days"]] = False
     return use
 
 
 def paths(forecasts: dict[tuple[int, ...], np.ndarray], groups: list[slice]) -> list[np.ndarray]:
-    """Forecasts for the whole history, put together from fits that did not see each part.
+    """Forecasts for all days, put together from fits that did not see each part.
 
     Each part was left out several times. The first path takes the first forecast of every part,
     the second path the second, and so on.
@@ -114,16 +115,22 @@ def _placebo(seed: int) -> dict[str, float]:
     return ratios(Result((s.book(view),)), s.m.days)
 
 
+def _row(s: Study, name: str) -> int:
+    """Row of one of the dates in the configuration of the learned model."""
+    return int(np.searchsorted(s.m.days, np.datetime64(CONFIG["learned"][name])))
+
+
 def _groups(s: Study) -> list[slice]:
-    first = np.datetime64(CONFIG["learned"]["first_fit_day"])
-    return parts(int(np.searchsorted(s.m.days, first)), len(s.m.days))
+    """The same days on which the traded model forecasts, or the two could not be compared."""
+    return parts(_row(s, "first_forecast"), len(s.m.days))
 
 
 def _left_out(pick: tuple[int, ...]) -> np.ndarray:
     """Forecasts for the parts in ``pick`` from a fit on the others."""
     s, cfg = _study, CONFIG["learned"]
     x, y, groups = np.nan_to_num(s.exposures[1]), s.next_week, _groups(s)
-    use = seen(groups, pick, len(y))[:, None] & np.isfinite(y) & s.member
+    allowed = seen(groups, pick, _row(s, "first_fit_day"), len(y))
+    use = allowed[:, None] & np.isfinite(y) & s.member
     out = np.full(y.shape, np.nan, np.float32)
     ahead = np.zeros(y.shape, bool)
     for k in pick:

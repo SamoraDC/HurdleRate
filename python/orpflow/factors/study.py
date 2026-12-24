@@ -34,11 +34,12 @@ class Setup:
     whole_orders: bool = False  # no order below the exchange's minimum
     # Mistakes made on purpose, to see what they are worth.
     survivors: bool = False  # only contracts that still trade on the last day
+    todays_list: bool = False  # only the contracts that are the most traded on the last day
     everything: bool = False  # shares, commodities and currencies as well
     history_days: int = 0  # that a contract needs, beyond the usual thirty
 
 
-ANOTHER_UNIVERSE = {"size", "exec_hour", "survivors", "everything", "history_days"}
+ANOTHER_UNIVERSE = {"size", "exec_hour", "survivors", "todays_list", "everything", "history_days"}
 
 
 @dataclass(frozen=True)
@@ -75,6 +76,8 @@ class Study:
         allowed = np.nan_to_num(self.m.listed) >= s.history_days
         if s.survivors:
             allowed = allowed & self.m.alive[-1]
+        if s.todays_list:
+            allowed = allowed & universe(self.m, s.size, floor)[-1]
         return universe(self.m, s.size, floor, allowed=allowed)
 
     @cached_property

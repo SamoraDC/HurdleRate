@@ -2,7 +2,8 @@
 
 Its choices are the families of :mod:`orpflow.factors.trials`. Of a family it holds every
 configuration in equal parts, so that no setting is picked, and nobody tells it which family is
-good. What it earns is an estimate of what the search was worth, without hindsight.
+good. The families themselves were designed by someone who knew development data, so only what it
+earns in the holdout is close to blind.
 
 Three rules were written down before any of them was run:
 

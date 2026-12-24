@@ -20,6 +20,7 @@ from orpflow.factors.market import universe
 from orpflow.factors.simulate import Costs, simulate
 from orpflow.factors.strategies import STRATEGIES
 from orpflow.factors.study import Result
+from orpflow.snooping import selection
 
 FREE = Costs(np.zeros((9, 2)), lambda day, dollars: np.zeros(2), 0.0, 1.0)
 
@@ -112,11 +113,12 @@ def test_a_placebo_keeps_every_day_and_loses_every_name():
 def test_a_fit_does_not_see_the_weeks_around_what_it_forecasts():
     groups = evidence.parts(100, 1100)
     assert (groups[0].start, groups[-1].stop, len(groups)) == (100, 1100, 10)
-    use = evidence.seen(groups, (3, 7), 1200)
-    assert not use[:100].any() and not use[1100:].any()
+    use = evidence.seen(groups, (3, 7), 50, 1200)
+    # Days before the first part are only there to learn from.
+    assert not use[:50].any() and use[50:392].all() and not use[1100:].any()
     # Part 3 is [400, 500). The target of day 392 ends on day 400.
     assert use[391] and not use[392:536].any() and use[536]
-    assert use.sum() == 1000 - 2 * (100 + 8 + 8 + 28)
+    assert use.sum() == 1050 - 2 * (100 + 8 + 8 + 28)
 
 
 def test_every_path_covers_the_history_once_with_forecasts_from_other_fits():
@@ -138,6 +140,7 @@ def made_up(monkeypatch):
     """Two years of development and one of holdout. Only buying pressure earns anything."""
     rng = np.random.default_rng(0)
     days = np.datetime64("2022-07-01") + np.arange(1096)
+    monkeypatch.setattr(confidence, "LATEST_START", days[30])
     families = {}
     for family, name in trials.REGISTERED.values():
         table = {name: rng.normal(0, 0.008, 1096), "other": rng.normal(0, 0.008, 1096)}
@@ -167,7 +170,7 @@ def made_up(monkeypatch):
             "first": "2022-07-01",
             "net_bps": rng.normal(5, 50, 1096).tolist(),
         }
-        for n, t in (("blend/boosted", 1), ("blend/boosted", 2), ("model/boosted", 1))
+        for n, t in [(n, 1) for n in evidence.FUNDED] + [("blend/boosted", 2)]
         for c in (1e4, 1e5)
     ]
     checks = {
@@ -228,3 +231,17 @@ def test_hindsight_changes_who_can_be_chosen():
     assert universe(m, 2, 5e6)[40].tolist() == [True, True, False, False]
     chosen = universe(m, 2, 5e6, allowed=np.broadcast_to(m.alive[-1], alive.shape))
     assert chosen[40].tolist() == [False, True, True, False]
+
+
+def test_a_trial_that_begins_late_does_not_shorten_the_comparison(monkeypatch):
+    days = np.datetime64("2021-07-01") + np.arange(1300)
+    x = np.random.default_rng(0).normal(0, 0.01, (1300, 5))
+    x[:20, 1] = np.nan
+    x[:700, 4] = np.nan
+    keys = [("a", "1"), ("a", "2"), ("b", "1"), ("b", "2"), ("b", "late")]
+    s = confidence.Search(days, keys, x, np.datetime64("2024-07-01"))
+    when, table = s.table("all")
+    assert when[0] == days[20] and table.shape == (1280, 4)
+    assert s.table("dev")[1].shape == (1096 - 20, 4) and s.table("holdout", "b")[1].shape[1] == 2
+    low, high = confidence._other_windows(s, "dev")
+    assert low <= selection(s.table("dev")[1]).overfitting <= high

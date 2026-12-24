@@ -62,7 +62,7 @@ def simulate(
 ) -> Book:
     """``weights[d]`` uses what is known at the end of day d and is traded on day d + 1.
 
-    A contract that has ended is closed at its last price for the fee alone. One that nobody
+    A contract that has ended is closed at its settlement price for the fee alone. One that nobody
     trades during the hour keeps its position. A position within ``band`` of its target, as a
     fraction of the target, is left alone. ``least`` is the smallest order of each contract in
     dollars: orders are whole multiples of it, but a position can always be closed.

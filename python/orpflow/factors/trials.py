@@ -1,8 +1,9 @@
 """Every configuration that was tried, and the ones next to it.
 
-A good result means little until it is known among how many it was found. Here the whole search is
-repeated over the full period, family by family: the settings that were looked at on development
-data, and around them those that could just as well have been chosen.
+A good result means little until it is known among how many it was found. Here the search is put
+together again over the full period, family by family: the settings that were looked at, and around
+them those that could just as well have been chosen. Costs and amounts of money are not among them,
+because nobody chooses those.
 """
 
 from __future__ import annotations
@@ -149,7 +150,7 @@ def _learned() -> dict[str, Trial]:
         "target 3 days": forecast(horizon_days=3),
         "target 14 days": forecast(horizon_days=14),
         "last 2 years": forecast(window_days=730),
-        "refit every 28 days": forecast(refit_days=28, seeds=1),
+        "refit every 28 days, one seed": forecast(refit_days=28, seeds=1),
         "without flow": forecast(lambda n: "flow" not in n),
         "without funding": forecast(lambda n: not n.startswith("funding")),
         "without price": forecast(lambda n: not PRICE(n)),
@@ -168,6 +169,9 @@ def _setups(run: Strategy) -> dict[str, Trial]:
         "same size for every coin": Trial(run, {"equal_risk": False}),
         "50 contracts": Trial(run, {"size": 50}),
         "200 contracts": Trial(run, {"size": 200}),
+        "traded at 00:00": Trial(run, {"exec_hour": 0}),
+        "traded at 04:00": Trial(run, {"exec_hour": 4}),
+        "traded at 12:00": Trial(run, {"exec_hour": 12}),
     }
 
 
@@ -237,7 +241,7 @@ FAMILIES: dict[str, dict[str, Trial]] = {
 }
 
 # Which configuration of its family each headline strategy is. The wider universe was a check of the
-# primary. It is named for the months after the holdout, so it is judged with the others.
+# primary and drew attention by its holdout, so for it the holdout proves nothing.
 REGISTERED = {
     "blend/boosted": ("blend", "learned, 7 to 56 days, carry"),
     "blend/200 contracts": ("blend", "learned, 7 to 56 days, carry, 200 contracts"),
@@ -252,6 +256,9 @@ REGISTERED = {
     "carry/ten_coins": ("carry trade", "above 20%, 10 coins"),
     "reversal/week": ("reversal", "return 7, held 7"),
 }
+
+
+NOTICED_LATER = "blend/200 contracts"
 
 
 def _begin(last: date) -> None:
