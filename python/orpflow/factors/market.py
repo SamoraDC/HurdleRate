@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
+from pathlib import Path
 
 import numpy as np
 import pyarrow.compute as pc
@@ -70,12 +71,14 @@ def load(
     exec_hour: int = 1,
     first: date = date(2020, 1, 1),
     source: str = "perp",
+    path: Path | None = None,
 ) -> Market:
     """Read the daily panel up to and including ``last``. Later days never enter memory.
 
-    ``exclude`` holds coins, or single contracts where a ticker has been used twice.
+    ``exclude`` holds coins, or single contracts where a ticker has been used twice. ``path`` is
+    another panel than the one of the study.
     """
-    path = data_dir() / "factors" / f"{source}_daily.parquet"
+    path = path or data_dir() / "factors" / f"{source}_daily.parquet"
     d0, d1 = (int(np.datetime64(d, "D").astype(int)) for d in (first, last))
     h = f"{exec_hour:02d}"
     columns = ["contract", "day", "alive", *FIELDS, f"px_{h}", f"vol_{h}", f"fund_{h}"]

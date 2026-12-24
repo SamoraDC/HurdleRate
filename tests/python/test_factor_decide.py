@@ -35,10 +35,14 @@ def test_nothing_is_decided_between_the_dates():
     assert decide(x[:182], x[:182], FIRST).state == "approved"
 
 
-def test_what_was_approved_stays_approved():
-    x = result(0.3, -0.3, -0.3, 0.0)
+def test_later_days_do_not_change_an_approval_unless_it_falls_deeply():
+    x = result(0.3, -0.05, -0.05, -0.05)
     d = decide(x, x, FIRST)
     assert (d.state, d.day) == ("approved", date(2027, 5, 31))
+    x[600:604] = -0.032
+    d = decide(x, x, FIRST)
+    assert d.state == "rejected" and FIRST + timedelta(days=599) < d.day < date(2028, 7, 30)
+    assert decide(x[:500], x[:500], FIRST).state == "approved"
 
 
 def test_below_the_bills_is_rejected_only_after_a_year():

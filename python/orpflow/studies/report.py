@@ -16,7 +16,7 @@ import numpy as np
 
 from orpflow import stats
 from orpflow.config import ROOT, load_toml
-from orpflow.factors import evidence_report
+from orpflow.factors import evidence_report, outside_report
 from orpflow.factors import report as factor_report
 from orpflow.studies.suite import LATENCY_MS, OTHER_LATENCIES_MS, fees, timed
 
@@ -39,6 +39,7 @@ class Results:
     holdout: dict
     factors: factor_report.FactorResults | None
     evidence: evidence_report.Evidence | None
+    outside: outside_report.Outside | None = None
 
     @property
     def symbols(self) -> list[str]:
@@ -54,7 +55,8 @@ class Results:
 def load() -> Results:
     first_study = (json.loads((RESULTS / f"{s}.json").read_text()) for s in ("dev", "holdout"))
     factors = factor_report.load()
-    return Results(*first_study, factors, evidence_report.load(factors))
+    more = (part.load(factors) for part in (evidence_report, outside_report))
+    return Results(*first_study, factors, *more)
 
 
 def _minus(text: str) -> str:
@@ -349,6 +351,7 @@ def _second_study(source: str, rows: Callable) -> Callable[[Results], str]:
 
 TABLES |= {n: _second_study("factors", rows) for n, rows in factor_report.ROWS.items()}
 TABLES |= {n: _second_study("evidence", rows) for n, rows in evidence_report.ROWS.items()}
+TABLES |= {n: _second_study("outside", rows) for n, rows in outside_report.ROWS.items()}
 
 
 def fill(text: str, r: Results) -> str:

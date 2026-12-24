@@ -897,14 +897,16 @@ and decided on four dates: with the data up to the end of May 2027, November 202
 - **Approved** on one of these dates if the mean above Treasury bills is positive with a confidence of
   98.5%. If neither version were worth anything, one of them would pass on one of the dates in 5% of cases.
 - **Rejected** if it is below Treasury bills on one of the dates from November 2027 on, or if its net result
-  falls more than 12% from its highest point at any time. That is twice the largest fall so far.
+  falls more than 12% from its highest point at any time, even after an approval. That is twice the largest
+  fall so far.
 - **Not confirmed** if neither has happened by November 2028. To go on would then take a new rule and new
   days.
 - **Nothing is changed until then**: no setting, no signal, no list. A new contract is left out only for
   what it is, never for what it did. Every run compares the days that were already published with a new
   computation, and says so if one of them moved.
 - **Costs can only make it harder.** If trading turns out dearer than the model says, results are computed
-  with the dearer costs from then on. If it turns out cheaper, nothing changes.
+  with the dearer costs. If it turns out cheaper, nothing changes. This is settled once, in January 2027,
+  before the first date.
 - **The strategies shown next to the two cannot be approved.** They were picked after their results were
   known.
 - **Approval trades nothing.** It is the condition for talking about real money at all, and then about a
@@ -967,7 +969,9 @@ perpetual and spot do (0.33): between 0.5 and 0.8. Their daily results correlate
 Bybit makes 8% to 16% a year.
 
 **What it cannot say.** The days and the price moves are the ones already used, so it is no evidence against
-luck. Whatever comes out, no strategy is changed, and the test is not repeated with other settings.
+luck. The second question is blunt: if the version from Bybit were worth only half, that would show in about
+four cases out of ten. Whatever comes out, no strategy is changed, and the test is not repeated with other
+settings.
 Before this was written, only the sizes of the files had been looked at, and the trades of four of them, to
 learn what the columns mean.
 

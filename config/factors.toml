@@ -78,6 +78,23 @@ drop_from_month = 12       # on this date and later ones, below Treasury bills m
 largest_fall = 0.12        # and so does a fall this large, at any time: twice the worst so far
 cost_scale = 1.0           # raised if trading is found to be dearer than modelled, never lowered
 
+# One test of buying pressure with the trades of another exchange, as planned in docs/strategies.md.
+[bybit]
+first = "2022-01-01"       # the signal needs thirty days, and a book a week to fill
+counted_from = "2022-03-01"
+left_out = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "DOGEUSDT"]  # a quarter of all bytes
+
+[bybit.names]              # coins with another name there. Their prices have to agree as well.
+BEAMXUSDT = "BEAMUSDT"
+DODOXUSDT = "DODOUSDT"
+LAYERUSDT = "SOLAYERUSDT"
+NEIROUSDT = "1000NEIROCTOUSDT"
+RAYSOLUSDT = "RAYDIUMUSDT"
+TSTUSDT = "TSTBSCUSDT"
+1000000BOBUSDT = "BOBBOBUSDT"
+"牛来USDT" = "NIULAIUSDT"
+"龙虾USDT" = "LONGXIAUSDT"
+
 # How sure can we be? Written down on 24 December 2026, before any of it was computed. By then the
 # holdout had been opened, so nothing found here can be better than a candidate for new months.
 [evidence]

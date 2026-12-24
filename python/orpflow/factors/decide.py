@@ -45,23 +45,27 @@ def confidence(excess: np.ndarray) -> float:
 def decide(net: np.ndarray, excess: np.ndarray, first: date) -> Decision:
     """Apply the rule to daily results from ``first`` on, in the order in which they came.
 
-    ``net`` is after all costs, ``excess`` the same above Treasury bills. What was decided stays:
-    later days cannot change it.
+    ``net`` is after all costs, ``excess`` the same above Treasury bills. Later days cannot change
+    what was decided, with one exception: a deep fall takes an approval back.
     """
     deep = np.flatnonzero(-under_water(net) > RULE["largest_fall"])
     fell = int(deep[0]) if len(deep) else len(net)
+    fall = Decision(
+        "rejected",
+        first + timedelta(days=fell),
+        f"fell more than {RULE['largest_fall']:.0%} from its highest point",
+    )
     for months, last in zip(RULE["months"], dates(first), strict=True):
         n = (last - first).days + 1
         if fell < min(n, len(net)):
-            why = f"fell more than {RULE['largest_fall']:.0%} from its highest point"
-            return Decision("rejected", first + timedelta(days=fell), why)
+            return fall
         if len(net) < n:
             return Decision("open", last, "the next decision")
         sure, mean = confidence(excess[:n]), excess[:n].mean() * stats.DAYS_PER_YEAR
         why = f"{mean:+.1%} a year above Treasury bills, {sure:.1%} sure, {RULE['confidence']:.1%}"
         why += " needed"
         if sure >= RULE["confidence"]:
-            return Decision("approved", last, why)
+            return fall if fell < len(net) else Decision("approved", last, why)
         if months >= RULE["drop_from_month"] and mean < 0:
             return Decision("rejected", last, why)
     return Decision("not confirmed", last, why)

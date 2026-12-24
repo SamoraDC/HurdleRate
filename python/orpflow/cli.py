@@ -121,6 +121,48 @@ def cmd_bias(_: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_books(args: argparse.Namespace) -> int:
+    from orpflow.factors import books
+
+    if not books.ORDERS.exists():
+        print(f"orders of the last month of the study: {books.write_orders()}")
+    print(books.night(args.minutes))
+    return 0
+
+
+def cmd_costs(_: argparse.Namespace) -> int:
+    from orpflow.factors import books
+
+    found = books.compare()
+    out = RESULTS / "factors_costs.json"
+    out.write_text(json.dumps(found) + "\n")
+    for label, v in found["versions"].items():
+        for capital, x in v["all"].items():
+            print(
+                f"{label}, ${int(capital):,}: books {x['books']:.2f} bps, model {x['model']:.2f},"
+                f" fee included {x['ratio']:.3f} times the model"
+            )
+    print(f"cost_scale = {found['cost_scale']} from {', '.join(found['nights'])}")
+    return 0
+
+
+def cmd_bybit(_: argparse.Namespace) -> int:
+    from datetime import date
+
+    from orpflow.factors import bybit
+    from orpflow.factors.study import CONFIG, Study
+
+    out = RESULTS / "factors_bybit.json"
+    if out.exists():
+        print(f"{out} exists. This test was planned to be run once.")
+        return 1
+    last = date.fromisoformat(CONFIG["sample"]["holdout_last"])
+    print(f"{bybit.refresh(Study(last))} days of trades")
+    out.write_text(json.dumps(bybit.run(last)) + "\n")
+    print(f"wrote {out}")
+    return 0
+
+
 def cmd_follow(_: argparse.Namespace) -> int:
     from orpflow.factors.suite import follow
 
@@ -189,6 +231,13 @@ def main(argv: list[str] | None = None) -> int:
     q.set_defaults(run=cmd_bias)
     q = sub.add_parser("follow", help="judge the named strategies on the months since the study")
     q.set_defaults(run=cmd_follow)
+    q = sub.add_parser("books", help="record live books in the hour in which the study trades")
+    q.add_argument("--minutes", type=int, default=60)
+    q.set_defaults(run=cmd_books)
+    q = sub.add_parser("costs", help="price the orders of the study with the recorded books")
+    q.set_defaults(run=cmd_costs)
+    q = sub.add_parser("bybit", help="buying pressure from the trades of another exchange, once")
+    q.set_defaults(run=cmd_bybit)
     q = sub.add_parser("report", help="refresh the tables and figures in the documentation")
     q.set_defaults(run=cmd_report)
     args = p.parse_args(argv)
