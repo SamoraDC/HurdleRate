@@ -40,7 +40,8 @@ and funding. The development ends in June 2024. The holdout is July 2024 to Nove
    the five half-years of the holdout, over which the market fell. Above Treasury bills its 95%
    interval still includes zero, and it was chosen after many tries, so the promotion rule rejects it.
 2. **Buying pressure is the steadiest signal.** Coins that takers keep buying go on rising for
-   days, with the same result in both periods.
+   days, with the same result in both periods. The trades of another exchange
+   [show it as well](docs/strategies.md#one-look-at-another-exchange).
 3. **Momentum and mean reversion fail for the same reason.** A rise with buyers behind it tends to
    go on, a rise without them tends to be given back. Each of the two bets on one case only.
 4. **The carry trade has stopped paying.** Funding fell below the yield of Treasury bills.

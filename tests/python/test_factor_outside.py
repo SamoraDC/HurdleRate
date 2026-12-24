@@ -17,6 +17,7 @@ def test_the_two_versions_stand_next_to_each_other():
     assert header == ["2022 to 2026", "signal from Binance", "signal from Bybit"]
     assert all(len(r) == 3 for r in rows)
     assert found["Confidence that it earns anything"] == ["", "97.1%"]
+    assert outside._sure(0.9997) == "above 99.9%"  # and not a hundred
     a_year = 365 * np.mean(net["bybit"]) / 1e4
     assert found["Net, a year [95%]"][1].startswith(f"{100 * a_year:+.1f}%")
     early = 365 * np.mean(net["binance"][:853]) / 1e4  # to 30 June 2024

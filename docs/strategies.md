@@ -977,6 +977,41 @@ settings.
 Before this was written, only the sizes of the files had been looked at, and the trades of four of them, to
 learn what the columns mean.
 
+**Result.** Run once, on 24 December 2026. It is the first row: the version from Bybit earns something, and
+nothing says that it is worth less.
+
+<!-- RESULT factor_bybit -->
+| 2022 to 2026 | signal from Binance | signal from Bybit |
+| --- | ---: | ---: |
+| Net, a year [95%] | +14.4% [+1, +28] | +22.7% [+10, +36] |
+| Sharpe ratio above bills | 0.71 | 1.29 |
+| Net, a year, until June 2024 | +9.6% | +13.5% |
+| Net, a year, since July 2024 | +19.1% | +31.7% |
+| Years with a gain, of 5 | 5 | 5 |
+| Confidence that it earns anything |  | above 99.9% |
+| Worth less than the other, a year [95%] |  | −8.3% [−19, +2] |
+| Confidence that it is worth less |  | 5.9% |
+| Correlation of the two signals, by day |  | 0.56 |
+| Correlation of the daily results |  | 0.69 |
+| Contracts a day, of 100 | 91 | 91 |
+<!-- /RESULT -->
+
+So the signal does not hang on Binance. Added up from the trades of another exchange it ranks the coins only
+roughly alike, and still makes money in each of the five years.
+
+Of the prediction, the row held, and so did the likeness of the signals and of the daily results. The height
+did not: 23% a year is above the 8% to 16% that were expected.
+
+That Bybit did better is not a finding. The difference has a t-statistic of 1.6, on days that are used up. So
+the strategies keep the signal of Binance, and the other one goes on the list below. Nor does the result speak
+against luck: both columns live off the same price moves, so for the most part they are lucky or unlucky
+together.
+
+Behind it are 35 billion trades, on 202,869 days of 553 contracts. Of the hundred contracts a day, five were left
+out by plan, and four were not on Bybit or not for a whole month yet. ON and AIA were dropped because their
+prices disagree. The first is another coin there. The second agrees on 89% of its days, and the rule, which was
+committed before the test, asks for 90%.
+
 ### Ideas that wait
 
 The search already amounts to 62 independent trials. With about fifty more the blend would no longer pass its
@@ -989,6 +1024,7 @@ months that came after it was written, or on data from outside the study. Then i
 | 2026-12-24 | The trend rule before 2020 | The archive has spot prices of 178 coins from 2017 to 2019 that were never loaded | Those years, once |
 | 2026-12-24 | Coins that only Bybit lists | 95 contracts in June 2025, of which 13 traded five million dollars a day | Nothing yet: too few are liquid |
 | 2026-12-24 | Buying pressure added up over exchanges | The test above | New months |
+| 2026-12-24 | Buying pressure from Bybit in place of Binance | It did better in the test above, within the reach of luck | New months |
 | 2026-12-24 | Orders that wait in the queue instead of crossing the spread | The first study: waiting saves about 2 bps | Live books. No signal is involved |
 | 2026-12-24 | The machine that looks for the largest gain | It did as well as the blend without anybody mixing it | New months |
 
