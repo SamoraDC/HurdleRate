@@ -1,182 +1,117 @@
-# Deployment Guide
+# Deployment
 
-This guide covers deploying QuantumFlow to Fly.io and configuring the automated workflows.
+The live service is one binary, `orpflow-live`, with one configuration file. It needs no API
+key and no database server. It places no real orders.
 
-## Prerequisites
+**Nothing is deployed at the moment.** The workflows below run only when started by hand, and
+none of them is needed to use the project.
 
-- [Fly.io account](https://fly.io)
-- [GitHub account](https://github.com) with repository access
-- `flyctl` CLI installed
-
-## Initial Setup
-
-### 1. Install Fly.io CLI
+## Run it locally
 
 ```bash
-curl -L https://fly.io/install.sh | sh
+make run                  # needs Rust 1.97; http://localhost:8000
+docker compose up --build # the same in a container, with a volume for its data
 ```
 
-### 2. Authenticate
+`/health` answers 200 as soon as both feeds deliver every symbol. The books start trading after
+ten minutes, once the features are warm.
+
+## Deploy on Render
+
+`render.yaml` is a [Blueprint](https://render.com/docs/blueprint-spec): in Render, choose
+**New → Blueprint**, pick this repository and apply. It creates the web service
+`orp-flow-trading` with a 1 GB disk at `/data`. Render asks for `API_TOKEN` when it creates
+the service; for a service that already exists, add it by hand in the dashboard. Without a
+token the control endpoints stay switched off.
+
+After that, Render deploys every commit on the linked branch whose CI checks pass, so it needs
+`ci.yml` to run on that branch. Commits that only touch documentation, research or `legacy/` do
+not deploy. Render restarts the service
+when `/live` fails, which means that the process hangs. A feed that is down does not cause
+restarts.
+
+The database grows by about 2 MB a day, so the disk lasts for more than a year.
+
+**Coming from the previous version:** the service name and the disk are the same. The old
+environment variables (`SYMBOLS`, `INITIAL_BALANCE`, `RISK_*`, `IMBALANCE_THRESHOLD`,
+`MIN_CONFIDENCE`) are ignored and can be deleted; their successors live in
+`config/live.toml`. The new service writes `/data/orpflow.db` and leaves the old files on
+the disk alone.
+
+## Settings
+
+Everything about trading is in `config/live.toml`, which documents each value. The ones most
+likely to change:
+
+| Setting | Meaning |
+|---|---|
+| `symbols` | Must have an entry in `instruments.toml` and a model in `alpha/`. |
+| `order_usd`, `window_s` | Size of each parent order and time to complete it. |
+| `latency_ms` | Simulated time from an exchange event to the arrival of our order. |
+| `[fees]` | Your own fee tier. The base tier is 2 bps maker, 5 bps taker. |
+| `[risk]` | Position and order limits, drawdown that trips the kill switch. |
+| `[shabbat]` | Location and margins of the weekly pause. Remove the table to disable it. |
+
+Costs are stored without fees, so a new fee tier applies to the whole history. Any other change
+to what is measured (thresholds, order size, window, latency, model) starts the statistics of
+the affected books over. The older orders stay in the database.
+
+| Environment variable | Default | Meaning |
+|---|---|---|
+| `PORT` | `8000` | HTTP port |
+| `API_TOKEN` | none | Enables `/pause`, `/resume`, `/kill` and `/rearm` |
+| `CONFIG` | `config/live.toml` | Instruments and models are read from the same folder |
+| `DATA_DIR` | `data/live` (`/data` in the image) | Where `orpflow.db` is kept |
+| `RUST_LOG` | `info` | Log filter |
+| `HTTPS_PROXY`, `NO_PROXY` | none | Reach Binance through an HTTP proxy |
+
+## HTTP API
+
+| Endpoint | Returns |
+|---|---|
+| `GET /live` | 200 while the process works. For whoever restarts it |
+| `GET /health` | 200 while the service measures: every feed delivers every symbol, and results are being stored. Otherwise 503 |
+| `GET /status` | Position, equity, forecast, limits and counters of every book |
+| `GET /metrics` | Execution cost, saving and forecast quality of every book |
+| `GET /daily` | Mean cost and saving per UTC day and book |
+| `GET /parents?limit=100`, `GET /trades?limit=100` | Latest parent orders and fills |
+| `GET /metrics/prometheus` | Everything above, plus feed lag and delay, for Prometheus |
+| `POST /pause`, `POST /resume` | Close the position and stop; start again |
+| `POST /kill`, `POST /rearm` | Kill switch; `resume` does not release it, `rearm` does |
 
 ```bash
-flyctl auth login
+curl -X POST "$URL/pause" -H "Authorization: Bearer $API_TOKEN"
+curl -X POST "$URL/kill" -H "Authorization: Bearer $API_TOKEN" -d '{"book": "BTCUSDT/timed"}'
 ```
 
-### 3. Create the App
+Without a body, a command applies to every book. Control state survives restarts.
 
-```bash
-flyctl apps create quantumflow-hft
-```
+## Workflows
 
-### 4. Create Persistent Volume
+| Workflow | When | What |
+|---|---|---|
+| `ci.yml` | By hand | Format, lint and tests for Rust and Python, image build, vulnerability scan |
+| `daily-report.yml` | By hand; meant for once a day | Reads `/daily` and `/metrics`, updates the table in the README |
+| `health-check.yml` | By hand; meant for every few minutes | Probes `/health`; after three failures it fails and sends an alert. It restarts nothing |
+| `deploy-render.yml` | By hand | Triggers a deploy and waits until the new process is healthy |
 
-```bash
-flyctl volumes create quantumflow_data --size 1 --region gru
-```
+Repository secrets, all optional: `RENDER_SERVICE_URL` (defaults to
+`https://orp-flow-trading.onrender.com`), `RENDER_DEPLOY_HOOK_URL` for the manual deploy, and
+`TELEGRAM_BOT_TOKEN` with `TELEGRAM_CHAT_ID` for the daily summary and alerts.
 
-### 5. Set Secrets
+## When something looks wrong
 
-```bash
-flyctl secrets set TELEGRAM_BOT_TOKEN="your_token"
-flyctl secrets set TELEGRAM_CHAT_ID="your_chat_id"
-```
-
-## Deployment
-
-### Manual Deploy
-
-```bash
-flyctl deploy
-```
-
-### Automated Deploy (via GitHub Actions)
-
-1. Get Fly.io API token:
-   ```bash
-   flyctl auth token
-   ```
-
-2. Add to GitHub Secrets:
-   - `FLY_API_TOKEN`: Your Fly.io token
-
-3. Push to `main` branch to trigger deploy
-
-## Configuration
-
-### Environment Variables
-
-| Variable | Description | Default |
-|----------|-------------|---------|
-| `SYMBOLS` | Trading symbols | `BTCUSDT,ETHUSDT` |
-| `DATABASE_URL` | SQLite path | `sqlite:///data/trades.db` |
-| `RISK_MAX_POSITION` | Max position size | `1.0` |
-| `RISK_MAX_DRAWDOWN` | Max drawdown % | `0.05` |
-| `TIMEZONE` | Shabbat timezone | `America/Sao_Paulo` |
-
-### Scaling
-
-The default configuration uses:
-- 1 shared CPU
-- 256MB RAM
-- 1GB persistent storage
-
-For higher throughput:
-```bash
-flyctl scale vm shared-cpu-2x --memory 512
-```
-
-## Monitoring
-
-### View Logs
-
-```bash
-flyctl logs
-```
-
-### SSH Access
-
-```bash
-flyctl ssh console
-```
-
-### Health Check
-
-```bash
-curl https://quantumflow-hft.fly.dev/health
-```
-
-## GitHub Actions Workflows
-
-### CI (`ci.yml`)
-
-Runs on every push:
-- Rust tests and linting
-- OCaml tests
-- Python tests
-- Docker build validation
-
-### Deploy (`deploy.yml`)
-
-Runs on push to `main`:
-- Deploys to Fly.io
-- Runs health check
-- Alerts on failure
-
-### Daily Report (`daily-report.yml`)
-
-Runs daily at 00:00 UTC:
-- Downloads database from Fly.io
-- Generates performance charts
-- Updates README
-- Commits changes
-
-### Health Check (`health-check.yml`)
-
-Runs every 15 minutes:
-- Checks API health
-- Restarts if unhealthy
-- Sends Telegram alert on failure
-
-## Troubleshooting
-
-### App Won't Start
-
-1. Check logs: `flyctl logs`
-2. Verify volume mount: `flyctl volumes list`
-3. Check secrets: `flyctl secrets list`
-
-### Database Issues
-
-1. SSH into container: `flyctl ssh console`
-2. Check database: `sqlite3 /data/trades.db ".tables"`
-3. Reset if needed: `rm /data/trades.db`
-
-### Reconnection Issues
-
-The Rust component has automatic reconnection with exponential backoff. If issues persist:
-1. Check Binance API status
-2. Verify network connectivity
-3. Restart: `flyctl apps restart quantumflow-hft`
-
-## Backup & Recovery
-
-### Export Database
-
-```bash
-flyctl ssh console -C "cat /data/trades.db" > backup.db
-```
-
-### Restore Database
-
-```bash
-cat backup.db | flyctl ssh console -C "cat > /data/trades.db"
-```
-
-## Cost Optimization
-
-Fly.io free tier includes:
-- 3 shared-cpu VMs
-- 160GB outbound transfer
-- Unlimited inbound
-
-The default configuration stays within free tier limits.
+- **`/health` says 503.** `details` names the cause. A feed with `connected: true` and an old
+  `last_message_age_ms` was accepted by Binance and receives nothing, which is what a wrong
+  stream address looks like. One old entry in `symbol_age_ms` means that nothing usable comes for
+  that symbol: compare its tick and lot size with `instruments.toml`. `database_ok: false` means
+  that the disk is full or the database is locked; writes are repeated until they succeed.
+- **Healthy, but nothing trades.** `/status` shows why: `warm: false` in the first ten
+  minutes after a start or a reconnect, `session` during the weekly pause, `paused`, or
+  `killed` with its reason.
+- **The daily table says that a book is stopped.** Somebody paused or killed it, or it reached
+  the drawdown limit. `rearm` starts it again and measures the drawdown from there.
+- **It refuses to start and names a saved account.** The tick or lot size of a contract
+  changed. Set `DATA_DIR` to an empty folder, or restore the previous `instruments.toml`.
+- **Binance answers HTTP 451.** Its REST API is closed to some locations. The service does not
+  use it. The public WebSocket feeds still worked from such a location in December 2026.

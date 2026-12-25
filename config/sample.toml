@@ -1,0 +1,11 @@
+# Research sample, fixed before any result was looked at.
+#
+# One day in six (6 is coprime with 7, so every weekday is covered) over the last six
+# months for which Binance published tick-level top-of-book data for USD-M futures.
+# Days are far enough apart to be treated as independent observations.
+symbols = ["BTCUSDT", "ETHUSDT", "XRPUSDT"]
+start = "2023-10-01"
+step_days = 6
+n_days = 31        # 2023-10-01 .. 2024-03-29
+n_dev = 21         # 2023-10-01 .. 2024-01-29: all fitting, tuning and selection
+                   # the remaining 10 days (2024-02-04 onward) are the holdout

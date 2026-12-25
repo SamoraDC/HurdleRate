@@ -1,2 +1,4 @@
 *.parquet filter=lfs diff=lfs merge=lfs -text
 data/processed/features.parquet filter=lfs diff=lfs merge=lfs -text
+# The published results are small, and the tests read them: they work in a clone without Git LFS too.
+reports/**/*.parquet -filter -diff -merge -text

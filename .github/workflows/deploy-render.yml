@@ -1,41 +1,59 @@
-# Deploy to Render
-# Note: Render has native GitHub integration, so this workflow is optional.
-# You can simply connect your repo in Render Dashboard for auto-deploys.
-
 name: Deploy to Render
 
+# Manual only. Render also deploys by itself after CI passes on main (autoDeployTrigger:
+# checksPass in render.yaml). Running this on every push deployed broken builds twice.
+
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: render-deploy
+  cancel-in-progress: false
 
 jobs:
   deploy:
-    name: Trigger Render Deploy
-    runs-on: ubuntu-latest
-
+    name: Deploy hook and health check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+      SERVICE_URL: ${{ secrets.RENDER_SERVICE_URL || 'https://orp-flow-trading.onrender.com' }}
     steps:
-      - name: Trigger Deploy Hook
+      - name: Check configuration
         run: |
-          if [ -n "${{ secrets.RENDER_DEPLOY_HOOK_URL }}" ]; then
-            curl -X POST "${{ secrets.RENDER_DEPLOY_HOOK_URL }}"
-            echo "Deploy triggered successfully!"
-          else
-            echo "RENDER_DEPLOY_HOOK_URL not configured. Using Render's native auto-deploy."
+          if [ -z "$DEPLOY_HOOK_URL" ]; then
+            echo "RENDER_DEPLOY_HOOK_URL is not set" >&2
+            exit 1
           fi
 
-      - name: Wait for deployment
-        run: sleep 60
-
-      - name: Health Check
+      - name: Record uptime before the deploy
         run: |
-          if [ -n "${{ secrets.RENDER_SERVICE_URL }}" ]; then
-            response=$(curl -s -o /dev/null -w "%{http_code}" "${{ secrets.RENDER_SERVICE_URL }}/health" || echo "000")
-            if [ "$response" = "200" ]; then
-              echo "✅ Health check passed!"
-            else
-              echo "⚠️ Health check returned: $response (may still be deploying)"
+          # A restarted process reports a smaller uptime_s; that proves the new deploy is running.
+          before=$(curl -s --connect-timeout 10 --max-time 20 "$SERVICE_URL/health" | jq -r '.uptime_s // 0' 2>/dev/null || echo 0)
+          echo "UPTIME_BEFORE=${before:-0}" >> "$GITHUB_ENV"
+          echo "uptime before deploy: ${before:-unknown}s"
+
+      - name: Trigger the deploy hook
+        run: |
+          # Deploys the newest commit of the linked branch, whatever its CI says. The hook also
+          # takes a commit (`ref`), but Render then switches automatic deploys off.
+          curl -fsS -X POST --connect-timeout 10 --max-time 30 "$DEPLOY_HOOK_URL" -o hook.json
+          echo "deploy accepted: $(jq -c . hook.json 2>/dev/null || echo '(no body)')"
+
+      - name: Wait for /health to answer 200 from the new process
+        run: |
+          for attempt in $(seq 1 60); do
+            code=$(curl -s -o health.json -w '%{http_code}' --connect-timeout 10 --max-time 20 "$SERVICE_URL/health" || echo 000)
+            uptime=$(jq -r '.uptime_s // 0' health.json 2>/dev/null || echo 0)
+            if [ "$code" = "200" ] && { [ "$UPTIME_BEFORE" = "0" ] || [ "$uptime" -lt "$UPTIME_BEFORE" ]; }; then
+              echo "healthy after attempt $attempt (uptime ${uptime}s)"
+              exit 0
             fi
-          else
-            echo "RENDER_SERVICE_URL not configured. Skipping health check."
-          fi
+            echo "attempt $attempt: HTTP $code, uptime ${uptime}s"
+            sleep 15
+          done
+          echo "no healthy response from $SERVICE_URL/health within 15 minutes" >&2
+          exit 1

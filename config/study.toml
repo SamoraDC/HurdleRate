@@ -1,0 +1,31 @@
+# Parameters of the published studies. Anything chosen by looking at results was chosen on
+# the development days; the holdout is evaluated once, after this file and config/alpha/
+# are committed.
+
+horizon_s = 5          # forecast horizon traded by every strategy below
+order_usd = 10_000     # small next to displayed depth, so impact can be ignored
+window_s = 60          # time allowed to complete each parent order
+timing_grid_bps = [0.0, 0.1, 0.2, 0.3, 0.4, 0.5]
+timing_bps = 0.4       # best on development days, for all three symbols
+
+# Fee schedules, basis points of notional (Binance USD-M, base tier and highest VIP tier).
+[fees]
+base = { maker = 2.0, taker = 5.0 }
+top = { maker = 0.0, taker = 1.7 }
+
+[taker]
+enter_bps = [0.2, 0.4, 0.6]
+exit_bps = 0.0
+
+[maker]
+max_orders_held = 5
+# [half spread, inventory skew], basis points
+quotes = [[0.0, 0.5], [1.0, 1.0], [2.0, 2.0], [4.0, 3.0], [8.0, 5.0]]
+alpha_gain = [0.0, 1.0]
+
+# Written down before the holdout was opened.
+[hypotheses]
+signal = "The 5 s information coefficient is positive for every symbol."
+timing = "exec/timed_0.4 costs less than crossing on arrival, for every symbol."
+passive = "exec/passive costs less than crossing on arrival at base-tier fees, for every symbol."
+standalone = "No taker or maker configuration makes money after fees at either tier."

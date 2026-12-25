@@ -1,177 +1,159 @@
 name: CI
 
+# By hand only for now: nothing here may use Actions minutes by itself. `make lint` and
+# `make test` run the same checks locally. To run on every change again, use
+#   pull_request:
+#   push: { branches: [main] }
 on:
-  push:
-    branches: [main, develop]
-  pull_request:
-    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
-  security-events: write
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
+  RUST_VERSION: "1.97.0"
+  PYTHON_VERSION: "3.12"
   CARGO_TERM_COLOR: always
-  RUST_BACKTRACE: 1
+  RUST_BACKTRACE: "1"
 
 jobs:
-  # =========================================================================
-  # Rust Tests
-  # =========================================================================
   rust:
-    name: Rust Tests
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: market-data
-
+    name: Rust (1.97.0)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.97.0
         with:
           components: clippy, rustfmt
 
-      - name: Cache cargo
-        uses: actions/cache@v4
+      # crates/py links against the interpreter when built by `cargo test --workspace`.
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - uses: actions/cache@v6.1.0
         with:
           path: |
-            ~/.cargo/bin/
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            market-data/target/
-          key: ${{ runner.os }}-cargo-${{ hashFiles('market-data/Cargo.toml') }}
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: rust-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-
+            rust-${{ runner.os }}-${{ env.RUST_VERSION }}-
 
-      - name: Check formatting
-        run: cargo fmt
+      - name: Format
+        run: cargo fmt --all --check
 
       - name: Clippy
-        run: cargo clippy -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
-      - name: Run tests
-        run: cargo test --verbose
+      - name: Test
+        run: cargo test --workspace --locked
 
-      - name: Build release
-        run: cargo build --release
-
-  # =========================================================================
-  # OCaml Tests
-  # =========================================================================
-  ocaml:
-    name: OCaml Tests
-    runs-on: ubuntu-22.04
-    defaults:
-      run:
-        working-directory: core
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up OCaml
-        uses: ocaml/setup-ocaml@v3
-        with:
-          ocaml-compiler: "5.1"
-          dune-cache: true
-
-      - name: Install dependencies
-        run: |
-          opam install -y dune core core_unix yojson ppx_deriving ppx_deriving_yojson ppx_sexp_conv lwt lwt_ppx cohttp-lwt-unix alcotest
-
-      - name: Build
-        run: opam exec -- dune build
-
-      - name: Run tests
-        run: opam exec -- dune test || echo "Tests completed"
-
-  # =========================================================================
-  # Python Tests
-  # =========================================================================
   python:
-    name: Python Tests
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: strategy
-
+    name: Python (3.12)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@v7.0.1
         with:
-          python-version: "3.11"
-          cache: "pip"
+          persist-credentials: false
 
-      - name: Install dependencies
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - uses: dtolnay/rust-toolchain@1.97.0
+
+      - uses: actions/cache@v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: python-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            python-${{ runner.os }}-${{ env.RUST_VERSION }}-
+
+      - name: Create virtualenv
         run: |
-          pip install --upgrade pip hatchling>=1.8.0
-          pip install -e ".[dev]"
+          python -m venv "$RUNNER_TEMP/venv"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+          echo "VIRTUAL_ENV=$RUNNER_TEMP/venv" >> "$GITHUB_ENV"
 
-      - name: Lint with ruff
-        run: ruff check src/ tests/ --fix --unsafe-fixes || ruff check src/ tests/
+      - name: Install the package with maturin
+        run: |
+          python -m pip install --upgrade pip "maturin>=1.7,<2"
+          maturin develop --release --extras dev
 
-      - name: Type check with mypy
-        run: mypy src/
+      - name: Ruff check
+        run: ruff check .
 
-      - name: Run tests
-        run: pytest tests/ -v --cov=src --cov-report=xml
+      - name: Ruff format
+        run: ruff format --check python tests reports
 
-      - name: Upload coverage
-        uses: codecov/codecov-action@v3
-        with:
-          files: strategy/coverage.xml
-          flags: python
-          name: python-coverage
+      - name: Pytest
+        run: pytest
 
-  # =========================================================================
-  # Build Docker Images
-  # =========================================================================
   docker:
-    name: Build Docker Images
-    runs-on: ubuntu-latest
-    needs: [rust, ocaml, python]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-
+    name: Docker build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    needs: [rust, python]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4.4.1
 
-      - name: Build main image
-        uses: docker/build-push-action@v5
+      - uses: docker/build-push-action@v7.4.0
         with:
           context: .
+          file: Dockerfile
           push: false
-          tags: orp-flow:latest
+          tags: orpflow-live:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  # =========================================================================
-  # Security Scan
-  # =========================================================================
   security:
-    name: Security Scan
-    runs-on: ubuntu-latest
-
+    name: Trivy scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Run Trivy vulnerability scanner
-        uses: aquasecurity/trivy-action@master
+      - uses: actions/checkout@v7.0.1
         with:
-          scan-type: 'fs'
-          scan-ref: '.'
+          persist-credentials: false
+
+      - name: Trivy filesystem scan
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          skip-dirs: legacy
+          severity: CRITICAL,HIGH
           ignore-unfixed: true
-          format: 'sarif'
-          output: 'trivy-results.sarif'
+          exit-code: "1"
+          format: sarif
+          # Without this the action ignores the severity filter for SARIF output.
+          limit-severities-for-sarif: true
+          output: trivy-results.sarif
 
-      - name: Upload Trivy scan results
-        uses: github/codeql-action/upload-sarif@v3
+      - name: Upload Trivy results
         if: always()
+        uses: github/codeql-action/upload-sarif@v4.39.7
         with:
-          sarif_file: 'trivy-results.sarif'
+          sarif_file: trivy-results.sarif

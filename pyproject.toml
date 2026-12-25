@@ -1,0 +1,36 @@
+[build-system]
+requires = ["maturin>=1.7,<2"]
+build-backend = "maturin"
+
+[project]
+name = "orpflow"
+version = "1.0.0"
+description = "Order-flow research platform for crypto perpetuals"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.11"
+dependencies = ["lightgbm>=4.6", "matplotlib>=3.9", "numpy>=2.0", "pyarrow>=17", "scipy>=1.14", "websockets>=15"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6", "maturin>=1.7,<2"]
+
+[project.scripts]
+orpflow = "orpflow.cli:main"
+
+[tool.maturin]
+manifest-path = "crates/py/Cargo.toml"
+python-source = "python"
+module-name = "orpflow._core"
+features = ["pyo3/extension-module"]
+
+[tool.ruff]
+line-length = 100
+extend-exclude = ["legacy"]
+src = ["python"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "NPY", "RUF"]
+ignore = ["RUF001", "RUF002", "RUF003"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/python"]

@@ -1,143 +1,49 @@
-# QuantumFlow HFT Paper Trading - Makefile
-# Orchestrates build, test, and deployment for all components
+# Common tasks for ORPFlow. Run from the repository root. `make help` lists the targets.
 
-.PHONY: all build test clean dev deploy rust-build ocaml-build python-install
+PYTHON ?= python3.12
+VENV   ?= .venv
+PY     := $(VENV)/bin/python
+ABS_VENV := $(abspath $(VENV))
 
-# Default target
-all: build
-
-# ============================================================================
-# Build targets
-# ============================================================================
-
-build: rust-build ocaml-build python-install
-	@echo "All components built successfully"
-
-rust-build:
-	@echo "Building Rust market-data component..."
-	cd market-data && cargo build --release
-
-ocaml-build:
-	@echo "Building OCaml core component..."
-	cd core && dune build
-
-python-install:
-	@echo "Installing Python strategy component..."
-	cd strategy && pip install -e .
-
-# ============================================================================
-# Test targets
-# ============================================================================
-
-test: rust-test ocaml-test python-test
-	@echo "All tests passed"
-
-rust-test:
-	@echo "Running Rust tests..."
-	cd market-data && cargo test
-
-ocaml-test:
-	@echo "Running OCaml tests..."
-	cd core && dune test
-
-python-test:
-	@echo "Running Python tests..."
-	cd strategy && pytest tests/ -v
-
-# ============================================================================
-# Lint targets
-# ============================================================================
-
-lint: rust-lint ocaml-lint python-lint
-	@echo "All lints passed"
-
-rust-lint:
-	cd market-data && cargo clippy -- -D warnings
-
-ocaml-lint:
-	cd core && dune build @fmt
-
-python-lint:
-	cd strategy && ruff check src/ tests/
-	cd strategy && mypy src/
-
-# ============================================================================
-# Development targets
-# ============================================================================
-
-dev:
-	@echo "Starting development environment..."
-	docker-compose up --build
-
-dev-rust:
-	cd market-data && cargo watch -x run
-
-dev-python:
-	cd strategy && uvicorn src.api.main:app --reload --port 8000
-
-# ============================================================================
-# Benchmark targets
-# ============================================================================
-
-bench:
-	cd market-data && cargo bench
-
-# ============================================================================
-# Deployment targets
-# ============================================================================
-
-deploy:
-	fly deploy
-
-deploy-staging:
-	fly deploy --config fly.staging.toml
-
-# ============================================================================
-# Utility targets
-# ============================================================================
-
-clean:
-	cd market-data && cargo clean
-	cd core && dune clean
-	cd strategy && rm -rf .pytest_cache __pycache__ *.egg-info
-	rm -rf data/*.db
-
-setup-dev:
-	./scripts/setup-dev.sh
-
-download-history:
-	python scripts/download-history.py
-
-generate-report:
-	python reports/generate.py
-
-# ============================================================================
-# Docker targets
-# ============================================================================
-
-docker-build:
-	docker build -t quantumflow-hft .
-
-docker-run:
-	docker run -d --name quantumflow -v $(PWD)/data:/data quantumflow-hft
-
-docker-stop:
-	docker stop quantumflow && docker rm quantumflow
-
-# ============================================================================
-# Help
-# ============================================================================
+.DEFAULT_GOAL := help
+.PHONY: help setup test lint data study run bench docker
 
 help:
-	@echo "QuantumFlow HFT Paper Trading - Available targets:"
-	@echo ""
-	@echo "  build          - Build all components"
-	@echo "  test           - Run all tests"
-	@echo "  lint           - Run all linters"
-	@echo "  dev            - Start development environment with docker-compose"
-	@echo "  bench          - Run Rust benchmarks"
-	@echo "  deploy         - Deploy to Fly.io"
-	@echo "  clean          - Clean all build artifacts"
-	@echo "  setup-dev      - Setup development environment"
-	@echo "  generate-report - Generate performance report"
-	@echo "  help           - Show this help message"
+	@echo "setup   create $(VENV), build the Rust extension into it (maturin develop)"
+	@echo "test    cargo test --workspace, then pytest"
+	@echo "lint    cargo fmt --check, clippy -D warnings, ruff check and ruff format --check"
+	@echo "data    download, verify and convert the research sample (orpflow ingest)"
+	@echo "study   run the development-split studies (orpflow study --split dev)"
+	@echo "run     run the paper-trading service locally (orpflow-live)"
+	@echo "bench   Criterion benchmarks of orpflow-core"
+	@echo "docker  build the orpflow-live image"
+
+setup:
+	$(PYTHON) -m venv $(VENV)
+	$(PY) -m pip install --upgrade pip "maturin>=1.7,<2"
+	VIRTUAL_ENV=$(ABS_VENV) $(VENV)/bin/maturin develop --release --extras dev
+
+test:
+	cargo test --workspace --locked
+	$(PY) -m pytest
+
+lint:
+	cargo fmt --all --check
+	cargo clippy --workspace --all-targets --locked -- -D warnings
+	$(PY) -m ruff check .
+	$(PY) -m ruff format --check python tests reports
+
+data:
+	$(PY) -m orpflow.cli ingest
+
+study:
+	$(PY) -m orpflow.cli study --split dev
+
+run:
+	cargo run --release --locked -p orpflow-live
+
+bench:
+	cargo bench --locked -p orpflow-core
+
+docker:
+	docker build -t orpflow-live .

@@ -63,8 +63,6 @@ Parameters: {"taskId": "api-build-task-123"}
 4. Uses **TodoWrite** tool for task tracking
 5. Follows coordination patterns for systematic implementation
 
-Remember: All code is written by Claude Code using its native tools!
-
 ## CLI Usage
 ```bash
 # Start development workflow via CLI

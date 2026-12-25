@@ -1,555 +1,342 @@
-#!/usr/bin/env python3
-"""Report generator for ORPFlow HFT Paper Trading.
+"""Refresh the live-performance table in README.md from the running service.
 
-Generates performance charts and updates the README with latest metrics.
-Designed to run daily via GitHub Actions.
+Reads /metrics and /daily from RENDER_SERVICE_URL, standard library only. The service runs
+paper trading: no real money is involved.
 
-Supports two data sources:
-1. SQLite database (local development)
-2. API JSON files (production - fetched from Render API)
+Statistics:
+- Days are the unit of inference. The saving interval is a 95 % Student-t interval over the
+  daily mean savings of one book (n - 1 degrees of freedom), widened when neighbouring days
+  resemble each other. Orders within a day are not independent observations, so they only
+  enter the point estimates of cost and maker share.
+- Saving is measured against crossing the spread on arrival, fees included (see the service
+  documentation). The reported saving is the mean of the daily means, so that the centre of
+  the interval is the reported value.
+
+Exit status: 0 when README.md is up to date (or was updated), 1 when the service is
+unreachable or returns data that does not validate. On failure README.md is not touched:
+missing data is never written as zero.
 """
 
+from __future__ import annotations
+
+import argparse
 import json
+import math
 import os
-import sqlite3
+import re
 import sys
-from datetime import datetime
+import urllib.error
+import urllib.request
 from pathlib import Path
-from typing import Any
 
-import matplotlib.pyplot as plt
-import matplotlib.dates as mdates
-import numpy as np
-import pandas as pd
+ROOT = Path(__file__).resolve().parent.parent
+README = ROOT / "README.md"
+START = "<!-- METRICS_START -->"
+END = "<!-- METRICS_END -->"
+TIMEOUT_S = 30
+MIN_DAYS_FOR_INTERVAL = 5
+
+# Two-sided 95 % Student-t critical values t(0.975, df) for df = 4..60, rounded to 3 decimals
+# (scipy.stats.t.ppf(0.975, df)). Beyond 60 the last one is used, at most 2 % too wide.
+T_975 = {
+    4: 2.776,
+    5: 2.571,
+    6: 2.447,
+    7: 2.365,
+    8: 2.306,
+    9: 2.262,
+    10: 2.228,
+    11: 2.201,
+    12: 2.179,
+    13: 2.160,
+    14: 2.145,
+    15: 2.131,
+    16: 2.120,
+    17: 2.110,
+    18: 2.101,
+    19: 2.093,
+    20: 2.086,
+    21: 2.080,
+    22: 2.074,
+    23: 2.069,
+    24: 2.064,
+    25: 2.060,
+    26: 2.056,
+    27: 2.052,
+    28: 2.048,
+    29: 2.045,
+    30: 2.042,
+    31: 2.040,
+    32: 2.037,
+    33: 2.035,
+    34: 2.032,
+    35: 2.030,
+    36: 2.028,
+    37: 2.026,
+    38: 2.024,
+    39: 2.023,
+    40: 2.021,
+    41: 2.020,
+    42: 2.018,
+    43: 2.017,
+    44: 2.015,
+    45: 2.014,
+    46: 2.013,
+    47: 2.012,
+    48: 2.011,
+    49: 2.010,
+    50: 2.009,
+    51: 2.008,
+    52: 2.007,
+    53: 2.006,
+    54: 2.005,
+    55: 2.004,
+    56: 2.003,
+    57: 2.002,
+    58: 2.002,
+    59: 2.001,
+    60: 2.000,
+}
+DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
-# Configuration
-DB_PATH = os.environ.get("DATABASE_URL", "sqlite:///data/trades.db").replace("sqlite:///", "")
-DATA_SOURCE = os.environ.get("DATA_SOURCE", "auto")  # "auto", "api", or "sqlite"
-DATA_DIR = Path(__file__).parent.parent / "data"
-OUTPUT_DIR = Path(__file__).parent / "assets"
-TEMPLATE_DIR = Path(__file__).parent / "templates"
-README_PATH = Path(__file__).parent.parent / "README.md"
+class ReportError(Exception):
+    """The service or its data cannot be used; README.md must stay as it is."""
 
 
-def load_trades_from_sqlite(db_path: str) -> pd.DataFrame:
-    """Load trades from SQLite database."""
-    if not Path(db_path).exists():
-        print(f"Database not found: {db_path}")
-        return pd.DataFrame()
+def t_critical(df: int) -> float:
+    if df < 4:
+        raise ValueError("the interval needs at least 5 days, so df >= 4")
+    return T_975[min(df, 60)]
 
-    conn = sqlite3.connect(db_path)
-    query = """
-        SELECT
-            id, order_id, symbol, side, price, quantity,
-            fee, pnl, timestamp
-        FROM trades
-        ORDER BY timestamp ASC
-    """
+
+def fetch_json(url: str) -> object:
     try:
-        df = pd.read_sql_query(query, conn)
-    except Exception as e:
-        print(f"Error reading from SQLite: {e}")
-        df = pd.DataFrame()
-    conn.close()
-
-    if not df.empty:
-        df["timestamp"] = pd.to_datetime(df["timestamp"])
-        df["price"] = pd.to_numeric(df["price"])
-        df["quantity"] = pd.to_numeric(df["quantity"])
-        df["fee"] = pd.to_numeric(df["fee"])
-        df["pnl"] = pd.to_numeric(df["pnl"].fillna(0))
-
-    return df
-
-
-def load_trades_from_api_json(data_dir: Path) -> pd.DataFrame:
-    """Load trades from API JSON files (fetched by GitHub Actions)."""
-    trades_file = data_dir / "trades.json"
-
-    if not trades_file.exists():
-        print(f"Trades JSON not found: {trades_file}")
-        return pd.DataFrame()
-
+        with urllib.request.urlopen(url, timeout=TIMEOUT_S) as resp:
+            body = resp.read()
+    except (urllib.error.URLError, OSError) as exc:
+        raise ReportError(f"{url} is unreachable ({exc})") from exc
     try:
-        with open(trades_file) as f:
-            trades_data = json.load(f)
-
-        if not trades_data:
-            print("No trades in JSON file")
-            return pd.DataFrame()
-
-        # Handle both array and object with trades key
-        if isinstance(trades_data, dict):
-            trades_data = trades_data.get("trades", [])
-
-        df = pd.DataFrame(trades_data)
-
-        if df.empty:
-            return df
-
-        # Normalize column names (API might use camelCase)
-        column_mapping = {
-            "orderId": "order_id",
-            "orderid": "order_id",
-            "timestamp": "timestamp",
-            "created_at": "timestamp",
-            "createdAt": "timestamp",
-        }
-        df = df.rename(columns=column_mapping)
-
-        # Ensure required columns exist
-        for col in ["symbol", "side", "price", "quantity", "fee", "pnl", "timestamp"]:
-            if col not in df.columns:
-                if col == "fee":
-                    df[col] = 0.0
-                elif col == "pnl":
-                    df[col] = 0.0
-                else:
-                    df[col] = None
-
-        df["timestamp"] = pd.to_datetime(df["timestamp"])
-        df["price"] = pd.to_numeric(df["price"], errors="coerce").fillna(0)
-        df["quantity"] = pd.to_numeric(df["quantity"], errors="coerce").fillna(0)
-        df["fee"] = pd.to_numeric(df["fee"], errors="coerce").fillna(0)
-        df["pnl"] = pd.to_numeric(df["pnl"], errors="coerce").fillna(0)
-
-        return df.sort_values("timestamp").reset_index(drop=True)
-
-    except json.JSONDecodeError as e:
-        print(f"Error parsing trades JSON: {e}")
-        return pd.DataFrame()
-    except Exception as e:
-        print(f"Error loading trades from JSON: {e}")
-        return pd.DataFrame()
+        return json.loads(body)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ReportError(f"{url} returned malformed JSON ({exc})") from exc
 
 
-def load_metrics_from_api_json(data_dir: Path) -> dict[str, Any] | None:
-    """Load pre-calculated metrics from API JSON (if available)."""
-    metrics_file = data_dir / "metrics.json"
+def _require(ok: bool, what: str) -> None:
+    if not ok:
+        raise ReportError(f"malformed data: {what}")
 
-    if not metrics_file.exists():
-        return None
 
+def _is_number(v: object) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def _is_count(v: object) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool) and v >= 0
+
+
+def parse_metrics(doc: object) -> tuple[str, dict[str, dict]]:
+    """Return the generated_at stamp, and forecast quality and state of each book."""
+    _require(isinstance(doc, dict), "/metrics is not an object")
+    generated = doc.get("generated_at")
+    _require(isinstance(generated, str) and generated != "", "generated_at missing")
+    books = doc.get("books")
+    _require(isinstance(books, list), "books is not a list")
+    out: dict[str, dict] = {}
+    for b in books:
+        _require(isinstance(b, dict), "book entry is not an object")
+        name = b.get("book")
+        _require(isinstance(name, str) and name != "", "book name missing")
+        _require(name not in out, f"book {name} listed twice")
+        fc = b.get("forecast")
+        _require(isinstance(fc, dict), f"{name}: forecast missing")
+        _require(_is_count(fc.get("n")), f"{name}: forecast.n is not a count")
+        ic = fc.get("ic")
+        _require(ic is None or _is_number(ic), f"{name}: forecast.ic is not a number")
+        killed, paused = b.get("killed"), b.get("paused")
+        _require(killed is None or isinstance(killed, str), f"{name}: killed is not a reason")
+        _require(isinstance(paused, bool), f"{name}: paused is missing")
+        out[name] = {"n": fc["n"], "ic": ic, "stopped": killed or ("paused" if paused else None)}
+    return generated, out
+
+
+def parse_daily(doc: object, books: dict[str, dict]) -> dict[str, list[dict]]:
+    """Group the per-day rows by book. Days with no orders are kept out of the statistics."""
+    _require(isinstance(doc, list), "/daily is not a list")
+    per_book: dict[str, list[dict]] = {name: [] for name in books}
+    seen: set[tuple[str, str]] = set()
+    for row in doc:
+        _require(isinstance(row, dict), "daily row is not an object")
+        day, book, n = row.get("day"), row.get("book"), row.get("n")
+        _require(isinstance(day, str) and DAY_RE.match(day) is not None, f"bad day {day!r}")
+        _require(isinstance(book, str), f"bad book {book!r}")
+        if book not in books:
+            continue  # history of a book that is no longer configured
+        _require((book, day) not in seen, f"{book} {day} listed twice")
+        seen.add((book, day))
+        _require(_is_count(n), f"{book} {day}: n is not a count")
+        if n == 0:
+            continue
+        for key in ("mean_saving_bps", "mean_cost_bps", "maker_share"):
+            _require(_is_number(row.get(key)), f"{book} {day}: {key} is missing")
+        per_book[book].append(row)
+    return per_book
+
+
+def standard_error(x: list[float]) -> float:
+    """Newey-West error of the mean of consecutive days, never below the one for independent
+    days. The same rule as in the research (python/orpflow/stats.py)."""
+    n, mean = len(x), sum(x) / len(x)
+    d = [v - mean for v in x]
+    lags = min(n - 1, int(4 * (n / 100) ** (2 / 9)))
+    own = sum(v * v for v in d)
+    shared = sum(
+        (1 - k / (lags + 1)) * sum(a * b for a, b in zip(d[k:], d, strict=False))
+        for k in range(1, lags + 1)
+    )
+    return math.sqrt(max(own, own + 2 * shared) / (n - 1) / n)
+
+
+def summarise(rows: list[dict]) -> dict:
+    """Statistics for one book. Empty input gives None fields, never zeros."""
+    if not rows:
+        return {"days": 0, "orders": 0, "cost": None, "maker": None, "saving": None, "ci": None}
+    orders = sum(r["n"] for r in rows)
+    cost = sum(r["n"] * r["mean_cost_bps"] for r in rows) / orders
+    maker = sum(r["n"] * r["maker_share"] for r in rows) / orders
+    daily = [float(r["mean_saving_bps"]) for r in rows]
+    days = len(daily)
+    mean = sum(daily) / days
+    ci = None
+    if days >= MIN_DAYS_FOR_INTERVAL:
+        half = t_critical(days - 1) * standard_error(daily)
+        ci = (mean - half, mean + half)
+    return {"days": days, "orders": orders, "cost": cost, "maker": maker, "saving": mean, "ci": ci}
+
+
+def _title(name: str, book: dict) -> str:
+    """A stopped book collects nothing, however fresh the date above the table looks."""
+    return f"{name} (stopped: {book['stopped']})" if book["stopped"] else name
+
+
+def _bps(v: float | None) -> str:
+    return "–" if v is None else f"{v:.2f}"
+
+
+def _saving_cell(s: dict) -> str:
+    if s["saving"] is None:
+        return "–"
+    if s["ci"] is None:
+        return f"{s['saving']:.2f} (collecting data)"
+    lo, hi = s["ci"]
+    return f"{s['saving']:.2f} ({lo:.2f} to {hi:.2f})"
+
+
+def _ic_cell(f: dict) -> str:
+    ic = "–" if f["ic"] is None else f"{f['ic']:.3f}"
+    return f"{ic} (n={f['n']})"
+
+
+def build_block(generated: str, books: dict[str, dict], per_book: dict[str, list[dict]]) -> str:
+    lines = [
+        "## Live Performance",
+        "",
+        f"Paper trading, no real money. Data as of {generated} (service time).",
+        "",
+    ]
+    if not books:
+        lines.append("No books are reported yet.")
+    else:
+        lines += [
+            "| Book | Days | Orders | Mean cost (bps) | Saving vs crossing (bps, 95 % CI) "
+            "| Maker share | Forecast IC |",
+            "|---|---:|---:|---:|---|---:|---:|",
+        ]
+        for name in books:
+            s = summarise(per_book[name])
+            maker = "–" if s["maker"] is None else f"{s['maker']:.2f}"
+            cells = [
+                _title(name, books[name]).replace("|", "\\|"),
+                str(s["days"]),
+                str(s["orders"]),
+                _bps(s["cost"]),
+                _saving_cell(s),
+                maker,
+                _ic_cell(books[name]),
+            ]
+            lines.append("| " + " | ".join(cells) + " |")
+        lines += [
+            "",
+            "Complete UTC days only. Saving is the mean of daily means, fees included. "
+            "The interval is a 95 % "
+            "interval over days, widened when neighbouring days resemble each other; with "
+            "fewer than 5 days it is not computed. "
+            "Cost and maker share are weighted by orders. IC is the live forecast "
+            "information coefficient, cumulative since the service started.",
+        ]
+    return "\n".join(lines)
+
+
+def build_summary(books: dict[str, dict], per_book: dict[str, list[dict]]) -> str:
+    """Plain text for a chat notification."""
+    lines = ["ORPFlow daily report (paper trading)", "Saving vs crossing on arrival, bps:"]
+    for name in books:
+        s = summarise(per_book[name])
+        title = _title(name, books[name])
+        lines.append(f"{title}: {_saving_cell(s)}, {s['orders']} orders in {s['days']} days")
+    return "\n".join(lines) + "\n"
+
+
+def splice(readme: str, block: str) -> str:
+    starts = [m.start() for m in re.finditer(re.escape(START), readme)]
+    ends = [m.start() for m in re.finditer(re.escape(END), readme)]
+    if len(starts) != 1 or len(ends) != 1 or ends[0] < starts[0]:
+        raise ReportError(f"README.md needs exactly one {START} and one {END}, in that order")
+    head = readme[: starts[0] + len(START)]
+    tail = readme[ends[0] :]
+    return f"{head}\n{block}\n{tail}"
+
+
+def build(base: str, readme_text: str) -> tuple[str, str]:
+    """The updated README and the summary."""
+    generated, books = parse_metrics(fetch_json(base + "/metrics"))
+    per_book = parse_daily(fetch_json(base + "/daily"), books)
+    # The day in progress holds few orders and must not weigh as much as a whole day.
+    today = generated[:10]
+    per_book = {b: [r for r in rows if r["day"] != today] for b, rows in per_book.items()}
+    readme = splice(readme_text, build_block(generated, books, per_book))
+    return readme, build_summary(books, per_book)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--readme", type=Path, default=README)
+    parser.add_argument("--summary", type=Path, help="also write a plain-text summary here")
+    args = parser.parse_args(argv)
+
+    base = os.environ.get("RENDER_SERVICE_URL", "").strip().rstrip("/")
+    if not base.startswith(("http://", "https://")):
+        print("generate.py: RENDER_SERVICE_URL must be an http(s) URL", file=sys.stderr)
+        return 1
     try:
-        with open(metrics_file) as f:
-            metrics = json.load(f)
-
-        # Return None if empty or error response
-        if not metrics or "error" in metrics:
-            return None
-
-        return metrics
-
-    except (json.JSONDecodeError, Exception) as e:
-        print(f"Error loading metrics JSON: {e}")
-        return None
-
-
-def load_trades() -> pd.DataFrame:
-    """Load trades from the best available source."""
-    source = DATA_SOURCE.lower()
-
-    if source == "api":
-        print("Loading trades from API JSON...")
-        return load_trades_from_api_json(DATA_DIR)
-
-    elif source == "sqlite":
-        print(f"Loading trades from SQLite: {DB_PATH}")
-        return load_trades_from_sqlite(DB_PATH)
-
-    else:  # auto
-        # Try API JSON first (from GitHub Actions), then SQLite
-        if (DATA_DIR / "trades.json").exists():
-            print("Auto-detected: Loading trades from API JSON...")
-            df = load_trades_from_api_json(DATA_DIR)
-            if not df.empty:
-                return df
-
-        print(f"Auto-detected: Loading trades from SQLite: {DB_PATH}")
-        return load_trades_from_sqlite(DB_PATH)
-
-
-def calculate_metrics(trades: pd.DataFrame, initial_balance: float = 10000.0) -> dict[str, Any]:
-    """Calculate performance metrics from trades."""
-    if trades.empty:
-        return {
-            "total_trades": 0,
-            "winning_trades": 0,
-            "losing_trades": 0,
-            "win_rate": 0.0,
-            "total_pnl": 0.0,
-            "total_pnl_pct": 0.0,
-            "total_fees": 0.0,
-            "sharpe_ratio": 0.0,
-            "max_drawdown": 0.0,
-            "max_drawdown_pct": 0.0,
-            "profit_factor": 0.0,
-            "avg_win": 0.0,
-            "avg_loss": 0.0,
-            "largest_win": 0.0,
-            "largest_loss": 0.0,
-            "avg_trade_pnl": 0.0,
-            "trading_days": 0,
-            "trades_per_day": 0.0,
-            "equity_curve": [],
-            "drawdown_curve": [],
-        }
-
-    total_trades = len(trades)
-    winning = trades[trades["pnl"] > 0]
-    losing = trades[trades["pnl"] < 0]
-
-    total_pnl = trades["pnl"].sum()
-    total_fees = trades["fee"].sum()
-
-    # Equity curve
-    trades = trades.copy()
-    trades["cumulative_pnl"] = trades["pnl"].cumsum()
-    trades["equity"] = initial_balance + trades["cumulative_pnl"]
-
-    # Drawdown calculation
-    trades["peak"] = trades["equity"].cummax()
-    trades["drawdown"] = trades["equity"] - trades["peak"]
-    trades["drawdown_pct"] = trades["drawdown"] / trades["peak"] * 100
-
-    max_drawdown = trades["drawdown"].min()
-    max_drawdown_pct = trades["drawdown_pct"].min()
-
-    # Sharpe ratio (daily returns)
-    daily_pnl = trades.groupby(trades["timestamp"].dt.date)["pnl"].sum()
-    if len(daily_pnl) > 1:
-        sharpe = (daily_pnl.mean() / daily_pnl.std()) * np.sqrt(252) if daily_pnl.std() > 0 else 0
-    else:
-        sharpe = 0
-
-    # Profit factor
-    gross_profit = winning["pnl"].sum() if not winning.empty else 0
-    gross_loss = abs(losing["pnl"].sum()) if not losing.empty else 0
-    profit_factor = gross_profit / gross_loss if gross_loss > 0 else 0
-
-    # Trading days
-    trading_days = trades["timestamp"].dt.date.nunique()
-
-    return {
-        "total_trades": total_trades,
-        "winning_trades": len(winning),
-        "losing_trades": len(losing),
-        "win_rate": len(winning) / total_trades * 100 if total_trades > 0 else 0,
-        "total_pnl": total_pnl,
-        "total_pnl_pct": total_pnl / initial_balance * 100,
-        "total_fees": total_fees,
-        "sharpe_ratio": sharpe,
-        "max_drawdown": max_drawdown,
-        "max_drawdown_pct": max_drawdown_pct,
-        "profit_factor": profit_factor,
-        "avg_win": winning["pnl"].mean() if not winning.empty else 0,
-        "avg_loss": losing["pnl"].mean() if not losing.empty else 0,
-        "largest_win": winning["pnl"].max() if not winning.empty else 0,
-        "largest_loss": losing["pnl"].min() if not losing.empty else 0,
-        "avg_trade_pnl": trades["pnl"].mean(),
-        "trading_days": trading_days,
-        "trades_per_day": total_trades / trading_days if trading_days > 0 else 0,
-        "equity_curve": trades[["timestamp", "equity"]].to_dict("records"),
-        "drawdown_curve": trades[["timestamp", "drawdown_pct"]].to_dict("records"),
-    }
-
-
-def generate_equity_curve(trades: pd.DataFrame, output_path: Path, initial_balance: float = 10000.0) -> None:
-    """Generate equity curve chart."""
-    if trades.empty:
-        return
-
-    trades = trades.copy()
-    trades["cumulative_pnl"] = trades["pnl"].cumsum()
-    trades["equity"] = initial_balance + trades["cumulative_pnl"]
-
-    fig, ax = plt.subplots(figsize=(12, 6))
-
-    ax.plot(trades["timestamp"], trades["equity"], color="#2ecc71", linewidth=2)
-    ax.axhline(y=initial_balance, color="#7f8c8d", linestyle="--", alpha=0.7, label="Initial Balance")
-
-    # Fill between for gains/losses
-    ax.fill_between(
-        trades["timestamp"],
-        initial_balance,
-        trades["equity"],
-        where=(trades["equity"] >= initial_balance),
-        color="#2ecc71",
-        alpha=0.3,
-    )
-    ax.fill_between(
-        trades["timestamp"],
-        initial_balance,
-        trades["equity"],
-        where=(trades["equity"] < initial_balance),
-        color="#e74c3c",
-        alpha=0.3,
-    )
-
-    ax.set_xlabel("Date", fontsize=12)
-    ax.set_ylabel("Equity ($)", fontsize=12)
-    ax.set_title("Equity Curve", fontsize=14, fontweight="bold")
-    ax.legend(loc="upper left")
-    ax.grid(True, alpha=0.3)
-
-    ax.xaxis.set_major_formatter(mdates.DateFormatter("%Y-%m-%d"))
-    ax.xaxis.set_major_locator(mdates.AutoDateLocator())
-    plt.xticks(rotation=45)
-
-    plt.tight_layout()
-    plt.savefig(output_path, dpi=150, bbox_inches="tight", facecolor="white")
-    plt.close()
-
-    print(f"Generated: {output_path}")
-
-
-def generate_drawdown_chart(trades: pd.DataFrame, output_path: Path, initial_balance: float = 10000.0) -> None:
-    """Generate drawdown chart."""
-    if trades.empty:
-        return
-
-    trades = trades.copy()
-    trades["cumulative_pnl"] = trades["pnl"].cumsum()
-    trades["equity"] = initial_balance + trades["cumulative_pnl"]
-    trades["peak"] = trades["equity"].cummax()
-    trades["drawdown_pct"] = (trades["equity"] - trades["peak"]) / trades["peak"] * 100
-
-    fig, ax = plt.subplots(figsize=(12, 4))
-
-    ax.fill_between(
-        trades["timestamp"],
-        0,
-        trades["drawdown_pct"],
-        color="#e74c3c",
-        alpha=0.7,
-    )
-
-    ax.set_xlabel("Date", fontsize=12)
-    ax.set_ylabel("Drawdown (%)", fontsize=12)
-    ax.set_title("Drawdown", fontsize=14, fontweight="bold")
-    ax.grid(True, alpha=0.3)
-
-    ax.xaxis.set_major_formatter(mdates.DateFormatter("%Y-%m-%d"))
-    ax.xaxis.set_major_locator(mdates.AutoDateLocator())
-    plt.xticks(rotation=45)
-
-    plt.tight_layout()
-    plt.savefig(output_path, dpi=150, bbox_inches="tight", facecolor="white")
-    plt.close()
-
-    print(f"Generated: {output_path}")
-
-
-def generate_pnl_distribution(trades: pd.DataFrame, output_path: Path) -> None:
-    """Generate P&L distribution histogram."""
-    if trades.empty:
-        return
-
-    pnl_values = trades["pnl"].dropna()
-
-    fig, ax = plt.subplots(figsize=(10, 6))
-
-    # Color bins by positive/negative
-    n, bins, patches = ax.hist(pnl_values, bins=50, edgecolor="black", alpha=0.7)
-
-    for i, patch in enumerate(patches):
-        if bins[i] >= 0:
-            patch.set_facecolor("#2ecc71")
-        else:
-            patch.set_facecolor("#e74c3c")
-
-    ax.axvline(x=0, color="black", linestyle="-", linewidth=2)
-    ax.axvline(x=pnl_values.mean(), color="#3498db", linestyle="--", linewidth=2, label=f"Mean: ${pnl_values.mean():.2f}")
-
-    ax.set_xlabel("P&L ($)", fontsize=12)
-    ax.set_ylabel("Frequency", fontsize=12)
-    ax.set_title("Trade P&L Distribution", fontsize=14, fontweight="bold")
-    ax.legend(loc="upper right")
-    ax.grid(True, alpha=0.3)
-
-    plt.tight_layout()
-    plt.savefig(output_path, dpi=150, bbox_inches="tight", facecolor="white")
-    plt.close()
-
-    print(f"Generated: {output_path}")
-
-
-def generate_hourly_heatmap(trades: pd.DataFrame, output_path: Path) -> None:
-    """Generate P&L heatmap by hour and day of week."""
-    if trades.empty:
-        return
-
-    trades = trades.copy()
-    trades["hour"] = trades["timestamp"].dt.hour
-    trades["dayofweek"] = trades["timestamp"].dt.dayofweek
-
-    pivot = trades.pivot_table(
-        values="pnl",
-        index="hour",
-        columns="dayofweek",
-        aggfunc="sum",
-        fill_value=0,
-    )
-
-    # Ensure all hours and days are present
-    all_hours = range(24)
-    all_days = range(7)
-    pivot = pivot.reindex(index=all_hours, columns=all_days, fill_value=0)
-
-    fig, ax = plt.subplots(figsize=(10, 8))
-
-    cmap = plt.cm.RdYlGn
-    im = ax.imshow(pivot.values, cmap=cmap, aspect="auto")
-
-    ax.set_xticks(range(7))
-    ax.set_xticklabels(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"])
-    ax.set_yticks(range(24))
-    ax.set_yticklabels([f"{h:02d}:00" for h in range(24)])
-
-    ax.set_xlabel("Day of Week", fontsize=12)
-    ax.set_ylabel("Hour (UTC)", fontsize=12)
-    ax.set_title("P&L Heatmap by Time", fontsize=14, fontweight="bold")
-
-    cbar = plt.colorbar(im, ax=ax)
-    cbar.set_label("P&L ($)", fontsize=12)
-
-    plt.tight_layout()
-    plt.savefig(output_path, dpi=150, bbox_inches="tight", facecolor="white")
-    plt.close()
-
-    print(f"Generated: {output_path}")
-
-
-def update_readme(metrics: dict[str, Any], readme_path: Path, has_charts: bool = False) -> None:
-    """Update README with latest metrics."""
-    updated_at = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S UTC")
-
-    # Generate metrics section
-    if metrics["total_trades"] == 0:
-        metrics_section = f"""## Live Performance
-
-*Last updated: {updated_at}*
-
-*System starting - metrics will appear after first trades*
-
-| Metric | Value |
-|--------|-------|
-| Total Trades | 0 |
-| Win Rate | 0% |
-| Total P&L | $0.00 |
-| Sharpe Ratio | - |
-| Max Drawdown | 0% |
-
-*Charts will be generated daily by GitHub Actions*
-"""
-    else:
-        charts_section = ""
-        if has_charts:
-            charts_section = """
-### Equity Curve
-![Equity Curve](reports/assets/equity_curve.png)
-
-### Drawdown
-![Drawdown](reports/assets/drawdown.png)
-
-### Trade Distribution
-![P&L Distribution](reports/assets/pnl_distribution.png)
-
-### P&L Heatmap
-![Hourly Heatmap](reports/assets/hourly_heatmap.png)
-"""
-
-        metrics_section = f"""## Live Performance
-
-*Last updated: {updated_at}*
-
-| Metric | Value |
-|--------|-------|
-| Total Trades | {metrics['total_trades']} |
-| Win Rate | {metrics['win_rate']:.1f}% |
-| Total P&L | ${metrics['total_pnl']:.2f} ({metrics['total_pnl_pct']:+.2f}%) |
-| Sharpe Ratio | {metrics['sharpe_ratio']:.2f} |
-| Max Drawdown | {metrics['max_drawdown_pct']:.2f}% |
-| Profit Factor | {metrics['profit_factor']:.2f} |
-| Trading Days | {metrics['trading_days']} |
-| Trades/Day | {metrics['trades_per_day']:.1f} |
-
-| Win/Loss Stats | Value |
-|----------------|-------|
-| Winning Trades | {metrics['winning_trades']} |
-| Losing Trades | {metrics['losing_trades']} |
-| Average Win | ${metrics['avg_win']:.2f} |
-| Average Loss | ${metrics['avg_loss']:.2f} |
-| Largest Win | ${metrics['largest_win']:.2f} |
-| Largest Loss | ${metrics['largest_loss']:.2f} |
-{charts_section}"""
-
-    # Read current README
-    if readme_path.exists():
-        readme_content = readme_path.read_text()
-
-        # Replace between markers
-        start_marker = "<!-- METRICS_START -->"
-        end_marker = "<!-- METRICS_END -->"
-
-        if start_marker in readme_content and end_marker in readme_content:
-            before = readme_content.split(start_marker)[0]
-            after = readme_content.split(end_marker)[1]
-            readme_content = f"{before}{start_marker}\n{metrics_section}\n{end_marker}{after}"
-        else:
-            # Append if markers don't exist
-            readme_content += f"\n{start_marker}\n{metrics_section}\n{end_marker}\n"
-
-        readme_path.write_text(readme_content)
-        print(f"Updated: {readme_path}")
-
-
-def main() -> int:
-    """Main entry point."""
-    print("ORPFlow Report Generator")
-    print("=" * 40)
-    print(f"Data source: {DATA_SOURCE}")
-
-    # Create output directory
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-
-    # Try to load pre-calculated metrics from API (if available)
-    api_metrics = load_metrics_from_api_json(DATA_DIR)
-
-    # Load trades
-    trades = load_trades()
-
-    if trades.empty:
-        print("No trades found. Generating placeholder report.")
-
-    # Calculate metrics (or use API metrics if available)
-    if api_metrics and api_metrics.get("total_trades", 0) > 0:
-        print("Using pre-calculated metrics from API")
-        metrics = api_metrics
-        # Add missing keys for compatibility
-        for key in ["equity_curve", "drawdown_curve"]:
-            if key not in metrics:
-                metrics[key] = []
-    else:
-        metrics = calculate_metrics(trades)
-
-    print(f"Total trades: {metrics.get('total_trades', 0)}")
-    print(f"Total P&L: ${metrics.get('total_pnl', 0):.2f}")
-
-    # Generate charts
-    has_charts = False
-    if not trades.empty:
-        generate_equity_curve(trades, OUTPUT_DIR / "equity_curve.png")
-        generate_drawdown_chart(trades, OUTPUT_DIR / "drawdown.png")
-        generate_pnl_distribution(trades, OUTPUT_DIR / "pnl_distribution.png")
-        generate_hourly_heatmap(trades, OUTPUT_DIR / "hourly_heatmap.png")
-        has_charts = True
-
-    # Update README
-    update_readme(metrics, README_PATH, has_charts=has_charts)
-
-    print("\nReport generation complete!")
+        current = args.readme.read_text(encoding="utf-8")
+        updated, summary = build(base, current)
+    except ReportError as exc:
+        print(f"generate.py: {exc}; README.md left unchanged", file=sys.stderr)
+        return 1
+    except (OSError, UnicodeDecodeError) as exc:
+        print(f"generate.py: cannot read {args.readme} ({exc})", file=sys.stderr)
+        return 1
+
+    if args.summary:
+        args.summary.write_text(summary, encoding="utf-8")
+    if updated == current:
+        print("README.md already up to date")
+        return 0
+    tmp = args.readme.with_name(args.readme.name + ".tmp")
+    tmp.write_text(updated, encoding="utf-8")
+    os.replace(tmp, args.readme)
+    print(f"updated {args.readme}")
     return 0
 
 

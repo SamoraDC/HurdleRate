@@ -1,0 +1,162 @@
+# Factor study on the perpetual futures of Binance. Every choice below was written down before
+# the holdout was opened; the reasons are in docs/strategies.md.
+[sample]
+first = "2020-01-01"       # history for the signals
+dev = "2020-10-01"         # first result: the universe has about 40 contracts by then
+dev_last = "2024-06-30"
+holdout_last = "2026-11-30"
+
+[universe]
+size = 100                 # most traded, by median daily volume over 30 days
+min_daily_volume = 5e6     # dollars
+min_spot_volume = 5e6      # for the coin leg of the carry trade
+# Not crypto: shares, funds, commodities, currencies, stablecoins and indices. They were told
+# apart by how little they move on weekends, then checked by hand.
+exclude = [
+  "AAOI", "AAPL", "ABBV", "ACN", "ADBE", "AGPU", "AKAM", "ALAB", "ALL", "AMAT", "AMC", "AMD",
+  "AMDL", "AMGN", "AMZN", "ANET", "ANTHROPIC", "APLD", "APP", "ARM", "ARTY", "ASML", "ASTS",
+  "AVGO", "AXTI", "BABA", "BAC", "BBX", "BE", "BITO", "BLUEBIRD", "BMNR", "BNC", "BOT", "BRKB",
+  "BSP", "BTCDOM", "BWET", "BX", "BYD", "BZ", "CAT", "CBRS", "CCJ", "CEG", "CIEN", "CL", "COHR",
+  "COIN", "COPPER", "COST", "CRCL", "CRDO", "CRM", "CRML", "CRWD", "CRWV", "CSCO",
+  "CSOPSAMSUNG2L", "CSOPSKHYNIX2L", "CVNA", "CXMT", "CYPH", "DDOG", "DEFI", "DELL", "DIS", "DJT",
+  "DKNG", "DRAM", "EBAY", "EIDO", "EQT", "ETN", "EWJ", "EWT", "EWY", "EWZ", "EWZS", "FLEX",
+  "FLNC", "FOOTBALL", "FRHC", "FWDI", "GDX", "GEV", "GIGADEV", "GLW", "GME", "GOOGL", "GPRO",
+  "GS", "GTLB", "HANMI", "HD", "HIMS", "HK0625", "HK0700", "HK0992", "HK1810", "HK1888", "HOOD",
+  "HPE", "HUT", "HYUNDAI", "IBIT", "IBKR", "IBM", "IGV", "INTC", "INTW", "IONQ", "IREN", "IWM",
+  "JNJ", "JPM", "KLAC", "KO", "KODEX200", "KORU", "KSTR", "KUAISHOU", "LGELECTRONICS", "LITE",
+  "LLY", "LRCX", "LYTE", "MARA", "MCD", "MDB", "MEITUAN", "MELI", "META", "MINIMAX", "MP", "MRK",
+  "MRNA", "MRVL", "MSFT", "MSTR", "MSTU", "MU", "MUU", "MVLL", "NATGAS", "NAVER", "NBIS", "NET",
+  "NFLX", "NIO", "NKE", "NOK", "NOW", "NVDA", "NVDL", "NVO", "OKLO", "ONDS", "OPENAI", "ORCL",
+  "OURA", "OXY", "PANW", "PATH", "PAXG", "PAYP", "PDD", "PENG", "PFE", "PLTR", "POPMART", "PYPL",
+  "QCOM", "QNTX", "QQQ", "RAM", "RDDT", "RDW", "RIVN", "RKLB", "RUM", "SAMSUNG", "SAMSUNGEM",
+  "SECZ", "SHAZ", "SHOP", "SKDD", "SKHY", "SKHYNIX", "SKUU", "SMCI", "SMH", "SMR", "SNDK", "SNOW",
+  "SNPS", "SNXX", "SOFI", "SONY", "SOXL", "SOXS", "SOXX", "SPCX", "SPY", "SQQQ", "STM", "STRC",
+  "STXX", "TBT", "TEAM", "TEM", "TENCENT", "TER", "TMF", "TQQQ", "TSLA", "TSLL", "TSM", "TTWO",
+  "TWST", "TXN", "TZA", "UBER", "UNH", "UNITREE", "URNM", "USAR", "USDBRL", "USDC", "USDEX",
+  "UVXY", "V", "VKTX", "VRT", "VST", "WDC", "WEN", "WMT", "XAG", "XAU", "XAUT", "XBI", "XIAOMI",
+  "XLE", "XOM", "XPD", "XPT", "ZCSH", "ZHIPU", "ZHONGJI", "ZM", "ZS",
+  # Shares under the tickers of coins that had left. Listed in October and November 2026, found on
+  # 24 December before any day of December was looked at. None had been in the universe.
+  "ANTUSDT.2", "MDTUSDT.2", "NUUSDT.2",
+]
+
+[book]
+holding_days = 7           # a seventh of the book is renewed each day
+target_volatility = 0.15   # per year, expected
+max_gross = 2.0            # dollars held per dollar of capital, longs plus shorts
+capital = 1e6              # dollars
+exec_hour = 1              # the signal is complete at 00:00 UTC, orders fill from 01:00 to 02:00
+
+[evaluation]
+# The first is the strategy whose holdout result decides, named before the holdout was opened. A
+# good result among the others is only a lead for the next study. Returns are counted above
+# Treasury bills on the whole capital.
+candidates = ["blend/boosted", "model/boosted", "blend/with fundamentals", "fundamental/composite"]
+configurations_tried = 130 # everything that was run on development data, variants included
+min_deflated_sharpe = 0.95
+max_overfitting = 0.2
+
+[forward]
+# Strategies to be judged on the months after the holdout with `orpflow follow`. Both were named
+# on 23 December 2026, when the archive ended in November. The second did better than the
+# primary in both periods, but it was only a check of the first, so new months have to confirm it.
+first = "2026-12-01"
+strategies = { "100 contracts" = {}, "200 contracts" = { size = 200 } }
+# Shown next to them since 24 December 2026, to see which part of the blend holds.
+watched = [
+  "model/boosted", "model/walk_forward", "factor/taker_flow", "trend/horizons",
+  "fundamental/composite", "factor/momentum",
+]
+
+# When the two strategies in [forward] are approved or rejected. Written down on 24 December 2026,
+# before any day of December had been loaded. Between the dates everything is shown and nothing is
+# decided. If both were worthless, one of them would be approved on one of the dates in 5% of cases.
+[decision]
+months = [6, 12, 18, 24]   # of new days, counted from forward.first
+confidence = 0.985         # that the mean is above Treasury bills, needed on one of these dates
+drop_from_month = 12       # on this date and later ones, below Treasury bills means rejected
+largest_fall = 0.12        # and so does a fall this large, at any time: twice the worst so far
+cost_scale = 1.0           # raised if trading is found to be dearer than modelled, never lowered
+
+# One test of buying pressure with the trades of another exchange, as planned in docs/strategies.md.
+[bybit]
+first = "2022-01-01"       # the signal needs thirty days, and a book a week to fill
+counted_from = "2022-03-01"
+left_out = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "DOGEUSDT"]  # a quarter of all bytes
+
+[bybit.names]              # coins with another name there. Their prices have to agree as well.
+BEAMXUSDT = "BEAMUSDT"
+DODOXUSDT = "DODOUSDT"
+LAYERUSDT = "SOLAYERUSDT"
+NEIROUSDT = "1000NEIROCTOUSDT"
+RAYSOLUSDT = "RAYDIUMUSDT"
+TSTUSDT = "TSTBSCUSDT"
+1000000BOBUSDT = "BOBBOBUSDT"
+"牛来USDT" = "NIULAIUSDT"
+"龙虾USDT" = "LONGXIAUSDT"
+
+# How sure can we be? Written down on 24 December 2026, before any of it was computed. By then the
+# holdout had been opened, so nothing found here can be better than a candidate for new months.
+[evidence]
+placebos = 40              # learned models that are fitted on a shuffled target
+groups = 10                # parts of the days on which the learned model trades, for cross-validation
+left_out = 2               # parts that a fit does not see
+gap_days = 28              # and days after each of them that it does not see either
+delays = [0, 1, 2, 3, 5, 7, 14]
+cost_scales = [1, 2, 3, 5]
+
+[accounts]
+capitals = [1e4, 1e5, 5e5, 1e6]
+# Dollars. Announced by Binance on 2 November 2023; not known to be the same today.
+smallest_order = { BTCUSDT = 100, ETHUSDT = 20, other = 5 }
+
+[allocation]               # a machine that decides each month from past results alone
+history_days = 365         # that a family needs before it can be chosen
+target_volatility = 0.15   # limits of the version that looks for the largest gain
+max_share = 2.0
+switching_cost = 0.003     # of the capital that moves from one family to another
+
+[learned]                  # boosted trees; one configuration, chosen before the first run
+first_fit_day = "2020-07-01"
+first_forecast = "2021-07-01"
+refit_days = 91
+horizon_days = 7
+rounds = 300
+seeds = 3                  # the forecast is the average of this many fits
+
+[learned.trees]
+num_leaves = 15
+learning_rate = 0.03
+min_data_in_leaf = 500
+bagging_fraction = 0.5
+bagging_freq = 1
+feature_fraction = 0.5
+lambda_l2 = 10.0
+
+[costs]                    # basis points of the dollars traded, one side
+perp_fee_bps = 5.0         # taker, lowest tier
+spot_fee_bps = 10.0
+participation = 0.1        # largest share of the hour's volume that an order may take
+volatility_clip = [0.01, 0.6]
+# Average price paid by an order worked over an hour: impact * daily volatility *
+# sqrt(order / daily volume). Orders of this study are mostly below 10,000 dollars. On live books
+# of the 44 contracts that trade 3 million or more a day, half-spread plus 0.5 covers the cost of
+# such an order for all of them when it is cut into twelve slices, and for four in five when it
+# is taken at once. Larger orders need more: 1.0 for the same coverage at 250,000 dollars.
+impact = 0.5
+
+[costs.spread]             # safety * (half a tick + exp(level + volume * ln(dollars / 1e8)
+safety = 1.15              #                             + volatility * ln(daily / 5%)))
+level = -1.7645
+volume = -0.3359
+volatility = 0.6916
+
+[costs.spread_by_year]     # no books before 2023: trades say that spreads were wider
+2020 = 2.5
+2021 = 2.5
+2022 = 1.25
+
+[costs.impact_by_year]     # a guess on the safe side
+2020 = 1.5
+2021 = 1.5
+2022 = 1.2

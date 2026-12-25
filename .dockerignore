@@ -1,0 +1,8 @@
+# Allowlist: the build context holds only what the Rust build and the runtime image use.
+*
+!Cargo.toml
+!Cargo.lock
+!crates
+!config
+!deploy
+**/target

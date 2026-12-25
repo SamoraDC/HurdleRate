@@ -1,0 +1,85 @@
+# Live paper trading. Nothing here places a real order.
+# Instrument tick and lot sizes come from instruments.toml and the forecast models from
+# alpha/<SYMBOL>.json, both next to this file.
+
+symbols = ["BTCUSDT", "ETHUSDT"]
+
+# Paper capital of each book (one book per symbol and strategy). It only matters for the
+# drawdown limit below. An account that exists keeps the capital it started with.
+initial_equity_usd = 10_000_000
+# Size of each parent order. Converted to lots at the first quote after start. Keep it small
+# next to the displayed depth, or the simulated fills are not believable.
+order_usd = 10_000
+# Time allowed to complete each parent order; a buy and a sell alternate.
+window_s = 60
+
+# Simulated delay between an exchange event and the arrival of the order it caused.
+latency_ms = 100
+# Interval between strategy decisions.
+decision_ms = 100
+
+# Your Binance USD-M fee tier, in basis points of notional (base tier: 2 and 5).
+[fees]
+maker_bps = 2.0
+taker_bps = 5.0
+
+[risk]
+# Largest position and largest single order, in USD. Both must be at least order_usd.
+max_position_usd = 30_000
+max_order_usd = 20_000
+# Farthest an order may be priced through the mid.
+price_band_bps = 20.0
+# Passive books re-quote whenever the touch moves; a low limit would change their behaviour
+# compared with research, which used 50.
+max_orders_per_sec = 50.0
+# Kill switch: fraction of the equity peak that may be lost. Losing the fees is the expected
+# outcome of an execution test: crossing 1,440 orders of 10,000 USD a day costs about 7,200 USD.
+# This leaves room for almost two years of it.
+max_drawdown = 0.5
+# Quotes older than this block trading.
+max_quote_age_ms = 5000
+
+[feeds]
+# Book tickers are served on /public and trades on /market. The wrong path connects and
+# then delivers nothing.
+public_url = "wss://fstream.binance.com/public/stream"
+market_url = "wss://fstream.binance.com/market/stream"
+# A connection silent for this long is dropped and reopened.
+stale_after_ms = 10_000
+# /health reports a symbol without a usable quote or trade for this long. The engine does not
+# measure anything then either: it wants both streams within the last minute.
+symbol_stale_after_ms = 60_000
+# Trades arrive later than the book changes they caused, by up to 0.4 s when this was
+# measured. Events wait this long, in exchange time, so that they can be put back in order.
+reorder_ms = 500
+
+# Trading pause from before sunset on Friday until Saturday evening. Remove the whole table
+# to trade through the week without interruption.
+[shabbat]
+# Location whose sunset is used (Sao Paulo).
+latitude = -23.5505
+longitude = -46.6333
+# Pause this many minutes before sunset on Friday.
+start_before_min = 18
+# Resume this many minutes after sunset on Saturday. 0 means at sunset; raise it (for
+# example to 40 or 72) to wait for nightfall instead.
+end_after_min = 0
+# Positions are closed during this many minutes before the pause starts.
+wind_down_min = 10
+
+# The execution policies compared side by side, as in the research study.
+# cross_bps: cross the spread once the forecast says the price will move away by this much.
+[[strategies]]
+name = "immediate"
+passive = false
+cross_bps = -1e9 # always: this is the reference, crossing as soon as the order arrives
+
+[[strategies]]
+name = "timed"
+passive = false
+cross_bps = 0.4
+
+# Rests at the touch and crosses only to finish in the last tenth of the window.
+[[strategies]]
+name = "passive"
+passive = true
