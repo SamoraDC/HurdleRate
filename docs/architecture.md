@@ -1,6 +1,6 @@
 # Architecture
 
-ORPFlow asks what can be known about the next move of Binance USD-M perpetuals, and what is
+HurdleRate asks what can be known about the next move of Binance USD-M perpetuals, and what is
 left of it after latency, queues and fees. The order-flow part has two halves that share one
 engine. Research replays recorded ticks. A live service runs the same code on the current market,
 on paper, and keeps checking what research concluded. The [factor study](#the-factor-study) works

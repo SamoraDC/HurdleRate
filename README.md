@@ -3,6 +3,9 @@
 **Research platform for Binance perpetual futures: what can be known about the next price move,
 and what is left of it after every cost.**
 
+A hurdle rate is the least that an investment has to earn before it counts. Here the hurdle is every
+cost, luck, and the yield of Treasury bills.
+
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 Two studies ask the same question at different speeds. Both keep a holdout that was opened once,
@@ -139,7 +142,8 @@ make test    # Rust and Python tests
 make run     # live paper trading, http://localhost:8000/status
 ```
 
-The service uses public market data. It needs no API key and cannot place a real order.
+The service uses public market data. It needs no API key and cannot place a real order. The package and
+its command still carry the project's first name, `orpflow`.
 
 To repeat the order-flow study (6 GB on disk):
 
