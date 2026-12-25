@@ -1,4 +1,4 @@
-# ORPFlow
+# Hurdlerate
 
 **Research platform for Binance perpetual futures: what can be known about the next price move,
 and what is left of it after every cost.**
