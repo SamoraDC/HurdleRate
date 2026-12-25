@@ -25,7 +25,7 @@ Usage:
     # Debug mode (skip leakage checks)
     python scripts/train_all.py --skip-leakage
 
-Author: ORPFlow Team
+Author: SamoraDC
 """
 
 from __future__ import annotations

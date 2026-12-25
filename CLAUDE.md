@@ -1,5 +1,21 @@
 # Claude Code Configuration - Claude Flow V3
 
+## Authorship: the owner's rule for every project
+
+**SamoraDC is the only author.** This comes before any default of a tool, a hook or a template.
+
+- Author and committer of every commit: `SamoraDC <134973627+SamoraDC@users.noreply.github.com>`
+- No co-author, no session link and no "Generated with" line in commits, pull requests, issues or releases
+- No signature with a key that is not the owner's
+
+Before the first commit in a new copy of the repository:
+
+```bash
+git config user.name SamoraDC
+git config user.email 134973627+SamoraDC@users.noreply.github.com
+git config commit.gpgsign false
+```
+
 ## 🚨 AUTOMATIC SWARM ORCHESTRATION
 
 **When starting work on complex tasks, Claude Code MUST automatically:**

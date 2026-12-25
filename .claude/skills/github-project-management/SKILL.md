@@ -853,7 +853,6 @@ npx ruv-swarm github review-coordinate \
 Updates will be posted automatically by swarm agents during implementation.
 
 ---
-🤖 Generated with Claude Code
 ```
 
 ### Bug Report Template
@@ -892,7 +891,6 @@ Updates will be posted automatically by swarm agents during implementation.
 - **Tester**: Validation and testing
 
 ---
-🤖 Generated with Claude Code
 ```
 
 ### Feature Request Template
@@ -936,7 +934,6 @@ Updates will be posted automatically by swarm agents during implementation.
 - **Documenter**: Documentation
 
 ---
-🤖 Generated with Claude Code
 ```
 
 ### Swarm Task Template

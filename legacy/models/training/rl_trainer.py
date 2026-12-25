@@ -14,7 +14,7 @@ Key Features:
 - Checkpoint management
 - ONNX export
 
-Author: ORPFlow Team
+Author: SamoraDC
 """
 
 import logging

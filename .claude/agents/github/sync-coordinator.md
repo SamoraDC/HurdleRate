@@ -172,8 +172,7 @@ This integration uses ruv-swarm agents for:
 - Progress tracking and coordination
 - Memory-based state management
 
----
-🤖 Generated with Claude Code using ruv-swarm coordination`
+---`
 }
 ```
 

@@ -199,6 +199,10 @@ policy, and no interval over days can be given. The live service collects the re
   forecast works, timing pays, and resting pays at base fees: these hold for every symbol. The
   fourth said that no standalone configuration makes money, which is true but for the 17 USD a
   day above. Everything else shown for the holdout is description.
+- **Commit ids.** On 25 December 2026 the whole history was written again so that every commit
+  names the same author. Files (apart from the ids they cite), order and dates are those of the
+  original commits. The ids cited in this note and in the code are from that day, later than the
+  results, so by themselves they do not prove when something was written.
 - **One correction afterwards.** A later review of the code found defects in the simulated
   exchange, mainly that size displayed at the best price could be used again at every update. The
   holdout was computed again with the corrected engine and the same model, parameters and hypotheses.

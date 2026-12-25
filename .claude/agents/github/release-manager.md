@@ -195,8 +195,7 @@ This release was coordinated using ruv-swarm agents:
 ### 🎁 Ready for Deployment
 This release is production-ready with comprehensive validation and testing.
 
----
-🤖 Generated with Claude Code using ruv-swarm coordination`
+---`
 }
 ```
 

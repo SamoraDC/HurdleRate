@@ -38,8 +38,8 @@ jobs:
             echo "README.md is unchanged; nothing to commit"
             exit 0
           fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.name "SamoraDC"
+          git config user.email "134973627+SamoraDC@users.noreply.github.com"
           git add README.md
           git commit -m "Update live performance table [skip ci]"
           git pull --rebase origin main

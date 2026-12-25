@@ -77,20 +77,16 @@ auto_commit() {
     local timestamp=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
     if [ -z "$message" ]; then
-        message="$COMMIT_PREFIX: Auto-commit from Claude Code"
+        message="$COMMIT_PREFIX: Auto-commit"
     fi
 
     # Commit
     if git commit -m "$message
 
-Automatic checkpoint created by Claude Code
+Automatic checkpoint
 - Branch: $branch
 - Timestamp: $timestamp
-- Changes: $change_count file(s)
-
-🤖 Generated with [Claude Code](https://claude.com/claude-code)
-
-Co-Authored-By: Claude Opus 4.5 <noreply@anthropic.com>" --quiet 2>/dev/null; then
+- Changes: $change_count file(s)" --quiet 2>/dev/null; then
         log "Created commit: $message"
 
         # Push if enabled
