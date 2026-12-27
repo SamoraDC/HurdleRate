@@ -1,4 +1,4 @@
-# Render Blueprint: the ORPFlow live paper-trading service.
+# Render Blueprint: the live paper-trading service. Nothing is deployed at the moment.
 # https://render.com/docs/blueprint-spec
 
 services:
@@ -13,9 +13,9 @@ services:
     # a restart does not bring back an exchange that is down.
     healthCheckPath: /live
 
-    # Deploy only when CI checks pass on the linked branch.
-    autoDeployTrigger: checksPass
-    # Commits that only touch these paths (the daily report updates README.md) do not deploy.
+    # Nothing deploys by itself. With `checksPass`, every commit whose CI checks pass would.
+    autoDeployTrigger: "off"
+    # Commits that only touch these paths never deploy.
     buildFilter:
       ignoredPaths:
         - README.md

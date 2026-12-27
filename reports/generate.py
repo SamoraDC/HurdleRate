@@ -1,4 +1,4 @@
-"""Refresh the live-performance table in README.md from the running service.
+"""Refresh the table of live results in docs/deployment.md from the running service.
 
 Reads /metrics and /daily from RENDER_SERVICE_URL, standard library only. The service runs
 paper trading: no real money is involved.
@@ -12,9 +12,9 @@ Statistics:
   documentation). The reported saving is the mean of the daily means, so that the centre of
   the interval is the reported value.
 
-Exit status: 0 when README.md is up to date (or was updated), 1 when the service is
-unreachable or returns data that does not validate. On failure README.md is not touched:
-missing data is never written as zero.
+Exit status: 0 when the page is up to date (or was updated), 1 when the service is unreachable
+or returns data that does not validate. On failure the page is not touched: missing data is
+never written as zero.
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-README = ROOT / "README.md"
+PAGE = ROOT / "docs" / "deployment.md"
 START = "<!-- METRICS_START -->"
 END = "<!-- METRICS_END -->"
 TIMEOUT_S = 30
@@ -101,7 +101,7 @@ DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 class ReportError(Exception):
-    """The service or its data cannot be used; README.md must stay as it is."""
+    """The service or its data cannot be used; the page must stay as it is."""
 
 
 def t_critical(df: int) -> float:
@@ -239,8 +239,6 @@ def _ic_cell(f: dict) -> str:
 
 def build_block(generated: str, books: dict[str, dict], per_book: dict[str, list[dict]]) -> str:
     lines = [
-        "## Live Performance",
-        "",
         f"Paper trading, no real money. Data as of {generated} (service time).",
         "",
     ]
@@ -279,7 +277,7 @@ def build_block(generated: str, books: dict[str, dict], per_book: dict[str, list
 
 def build_summary(books: dict[str, dict], per_book: dict[str, list[dict]]) -> str:
     """Plain text for a chat notification."""
-    lines = ["ORPFlow daily report (paper trading)", "Saving vs crossing on arrival, bps:"]
+    lines = ["HurdleRate daily report (paper trading)", "Saving vs crossing on arrival, bps:"]
     for name in books:
         s = summarise(per_book[name])
         title = _title(name, books[name])
@@ -287,30 +285,30 @@ def build_summary(books: dict[str, dict], per_book: dict[str, list[dict]]) -> st
     return "\n".join(lines) + "\n"
 
 
-def splice(readme: str, block: str) -> str:
-    starts = [m.start() for m in re.finditer(re.escape(START), readme)]
-    ends = [m.start() for m in re.finditer(re.escape(END), readme)]
+def splice(page: str, block: str) -> str:
+    starts = [m.start() for m in re.finditer(re.escape(START), page)]
+    ends = [m.start() for m in re.finditer(re.escape(END), page)]
     if len(starts) != 1 or len(ends) != 1 or ends[0] < starts[0]:
-        raise ReportError(f"README.md needs exactly one {START} and one {END}, in that order")
-    head = readme[: starts[0] + len(START)]
-    tail = readme[ends[0] :]
+        raise ReportError(f"the page needs exactly one {START} and one {END}, in that order")
+    head = page[: starts[0] + len(START)]
+    tail = page[ends[0] :]
     return f"{head}\n{block}\n{tail}"
 
 
-def build(base: str, readme_text: str) -> tuple[str, str]:
-    """The updated README and the summary."""
+def build(base: str, text: str) -> tuple[str, str]:
+    """The updated page and the summary."""
     generated, books = parse_metrics(fetch_json(base + "/metrics"))
     per_book = parse_daily(fetch_json(base + "/daily"), books)
     # The day in progress holds few orders and must not weigh as much as a whole day.
     today = generated[:10]
     per_book = {b: [r for r in rows if r["day"] != today] for b, rows in per_book.items()}
-    readme = splice(readme_text, build_block(generated, books, per_book))
-    return readme, build_summary(books, per_book)
+    page = splice(text, build_block(generated, books, per_book))
+    return page, build_summary(books, per_book)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--readme", type=Path, default=README)
+    parser.add_argument("--page", type=Path, default=PAGE)
     parser.add_argument("--summary", type=Path, help="also write a plain-text summary here")
     args = parser.parse_args(argv)
 
@@ -319,24 +317,24 @@ def main(argv: list[str] | None = None) -> int:
         print("generate.py: RENDER_SERVICE_URL must be an http(s) URL", file=sys.stderr)
         return 1
     try:
-        current = args.readme.read_text(encoding="utf-8")
+        current = args.page.read_text(encoding="utf-8")
         updated, summary = build(base, current)
     except ReportError as exc:
-        print(f"generate.py: {exc}; README.md left unchanged", file=sys.stderr)
+        print(f"generate.py: {exc}; the page is unchanged", file=sys.stderr)
         return 1
     except (OSError, UnicodeDecodeError) as exc:
-        print(f"generate.py: cannot read {args.readme} ({exc})", file=sys.stderr)
+        print(f"generate.py: cannot read {args.page} ({exc})", file=sys.stderr)
         return 1
 
     if args.summary:
         args.summary.write_text(summary, encoding="utf-8")
     if updated == current:
-        print("README.md already up to date")
+        print("already up to date")
         return 0
-    tmp = args.readme.with_name(args.readme.name + ".tmp")
+    tmp = args.page.with_name(args.page.name + ".tmp")
     tmp.write_text(updated, encoding="utf-8")
-    os.replace(tmp, args.readme)
-    print(f"updated {args.readme}")
+    os.replace(tmp, args.page)
+    print(f"updated {args.page}")
     return 0
 
 
