@@ -121,6 +121,15 @@ def cmd_bias(_: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_attribution(_: argparse.Namespace) -> int:
+    from orpflow.factors import attribution
+
+    out = RESULTS / "factors_attribution.json"
+    out.write_text(json.dumps(attribution.evaluate()) + "\n")
+    print(f"wrote {out}")
+    return 0
+
+
 def cmd_books(args: argparse.Namespace) -> int:
     from orpflow.factors import books
 
@@ -194,54 +203,67 @@ def cmd_follow(_: argparse.Namespace) -> int:
 def cmd_report(_: argparse.Namespace) -> int:
     from orpflow.studies.report import write
 
-    write()
+    for path in write():
+        print(f"wrote {path.relative_to(ROOT)}")
     return 0
 
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="orpflow")
     sub = p.add_subparsers(dest="command", required=True)
-    q = sub.add_parser("ingest", help="download, verify and convert the research sample")
+    q = sub.add_parser("ingest", help="download, verify and convert the order-flow sample")
     q.add_argument("--symbols", nargs="+", default=list(sample().symbols))
     q.add_argument("--days", type=int, default=0, help="only the first N sample days")
     q.add_argument("--workers", type=int, default=3)
     q.set_defaults(run=cmd_ingest)
-    q = sub.add_parser("study", help="run the published studies on one split")
+    q = sub.add_parser("study", help="run the order-flow study on one split")
     q.add_argument("--split", choices=("dev", "holdout"), default="dev")
     q.add_argument("--again", action="store_true", help="overwrite an existing holdout result")
     q.set_defaults(run=cmd_study)
-    q = sub.add_parser("freeze", help="fit the traded model on all development days")
+    q = sub.add_parser("freeze", help="fit the order-flow model on all development days")
     q.add_argument("--again", action="store_true", help="replace a model already evaluated")
     q.set_defaults(run=cmd_freeze)
     q = sub.add_parser("panel", help="download bars and funding of every perpetual, by day")
     q.add_argument("--last-month", default="2026-11", help="YYYY-MM")
     q.add_argument("--workers", type=int, default=3)
     q.set_defaults(run=cmd_panel)
-    q = sub.add_parser("fundamentals", help="download the supply and fees of the coins")
+    q = sub.add_parser("fundamentals", help="download token supply and protocol fees")
     q.set_defaults(run=cmd_fundamentals)
     q = sub.add_parser("factors", help="run the factor study on one split")
     q.add_argument("--split", choices=("dev", "holdout"), default="dev")
     q.add_argument("--again", action="store_true", help="overwrite an existing holdout result")
     q.set_defaults(run=cmd_factors)
-    q = sub.add_parser("trials", help="repeat the whole search of the factor study")
+    q = sub.add_parser("trials", help="run all configurations of the factor study")
     q.set_defaults(run=cmd_trials)
-    q = sub.add_parser("evidence", help="try to break the result of the factor study")
+    q = sub.add_parser(
+        "evidence",
+        help="robustness: placebos, cross-validation, delays, costs",
+    )
     q.set_defaults(run=cmd_evidence)
-    q = sub.add_parser("bias", help="run the factor study with the usual mistakes, on purpose")
+    q = sub.add_parser("bias", help="measure survivorship and selection bias in the universe")
     q.set_defaults(run=cmd_bias)
-    q = sub.add_parser("follow", help="judge the named strategies on the months since the study")
+    q = sub.add_parser("attribution", help="split the results by forecast, side and contract")
+    q.set_defaults(run=cmd_attribution)
+    q = sub.add_parser("follow", help="forward test: evaluate two strategies on new months")
     q.set_defaults(run=cmd_follow)
-    q = sub.add_parser("books", help="record live books in the hour in which the study trades")
+    q = sub.add_parser("books", help="record live order books in the trading hour")
     q.add_argument("--minutes", type=int, default=60)
     q.set_defaults(run=cmd_books)
-    q = sub.add_parser("costs", help="price the orders of the study with the recorded books")
+    q = sub.add_parser("costs", help="compare modeled costs with the recorded order books")
     q.set_defaults(run=cmd_costs)
-    q = sub.add_parser("bybit", help="buying pressure from the trades of another exchange, once")
+    q = sub.add_parser("bybit", help="one-off test of taker imbalance built from Bybit trades")
     q.set_defaults(run=cmd_bybit)
-    q = sub.add_parser("report", help="refresh the tables and figures in the documentation")
+    q = sub.add_parser(
+        "report",
+        help="rebuild every table and figure from the committed results",
+    )
     q.set_defaults(run=cmd_report)
     args = p.parse_args(argv)
-    return args.run(args)
+    try:
+        return args.run(args)
+    except FileNotFoundError as e:  # data that has not been downloaded yet
+        print(f"orpflow: {e}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

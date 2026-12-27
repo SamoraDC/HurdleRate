@@ -1,5 +1,7 @@
-# Factor study on the perpetual futures of Binance. Every choice below was written down before
-# the holdout was opened; the reasons are in docs/strategies.md.
+# Factor study on the perpetual futures of Binance. The sections [sample], [universe], [book],
+# [evaluation], [learned] and [costs] were written down before the holdout was opened, except three
+# tickers that were added to `exclude` later. The other sections came afterwards and carry their
+# dates. The reasons are in docs/factors.md, docs/overfitting.md and docs/forward-test.md.
 [sample]
 first = "2020-01-01"       # history for the signals
 dev = "2020-10-01"         # first result: the universe has about 40 contracts by then
@@ -78,7 +80,8 @@ drop_from_month = 12       # on this date and later ones, below Treasury bills m
 largest_fall = 0.12        # and so does a fall this large, at any time: twice the worst so far
 cost_scale = 1.0           # raised if trading is found to be dearer than modelled, never lowered
 
-# One test of buying pressure with the trades of another exchange, as planned in docs/strategies.md.
+# One test of taker imbalance with the trades of another exchange, as planned on 24 December 2026 in
+# docs/plan-2026-12-24.md.
 [bybit]
 first = "2022-01-01"       # the signal needs thirty days, and a book a week to fill
 counted_from = "2022-03-01"

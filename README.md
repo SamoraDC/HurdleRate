@@ -1,208 +1,194 @@
 # HurdleRate
 
-**Research platform for Binance perpetual futures: what can be known about the next price move,
-and what is left of it after every cost.**
-
-A hurdle rate is the least that an investment has to earn before it counts. Here the hurdle is every
-cost, luck, and the yield of Treasury bills.
+**Two out-of-sample studies of trading strategies for Binance perpetual futures, after all trading costs. One trades
+over seconds, the other over days.**
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-Two studies ask the same question at different speeds. Both keep a holdout that was opened once,
-after the decisions had been committed.
+A hurdle rate is the minimum return that makes an investment worthwhile. Here a strategy has to beat its trading costs,
+the yield of Treasury bills, and the best result that chance alone would produce among all the configurations I tried.
+The market is Binance's perpetual futures, which are futures contracts that never expire.
 
-| | Order flow | Factors |
-|---|---|---|
-| Position held for | seconds | days |
-| Data | 1.21 billion quotes of BTC, ETH and XRP | 695 contracts from 2020 to 2026, among them 177 that are gone |
-| Answer | Forecasts the next move, but fees take more than that is worth | A blend made money after costs in the holdout. Promising, not proven |
+It also has to answer a question that no statistic settles. If a strategy makes money, who is losing it, and why do they
+accept that? My answer is [below the results](#who-is-on-the-other-side).
 
-## Factors, held for days
+## Results
 
-Long and short books in up to 100 perpetuals, traded once a day, after fees, spread, price impact
-and funding. The development ends in June 2024. The holdout is July 2024 to November 2026.
+**Order flow, over seconds.** The imbalance between the sizes at the best bid and ask predicts where the mid-price goes
+in the next five seconds. On ten days that played no part in the fitting, the forecast has an information coefficient of
+0.13 to 0.16, which is its correlation with the realized return. That is not enough to trade on alone. Crossing the
+spread on a strong forecast earns at most 0.4 basis points before fees, and the taker fee is 1.7 to 5. Of 78
+combinations of strategy, coin and fee tier, 77 lost money. The forecast does help an order that has to cross the spread
+anyway, since choosing the moment saves 0.3 to 0.5 basis points. Posting at the best price without any forecast saves
+more, about 2 basis points at base fees. ([Order-flow study](docs/order-flow.md), on 1.21 billion quotes of BTC, ETH and
+XRP from October 2023 to March 2024.)
+
+**Factors, over days.** Before I opened the holdout, the data set aside for the final test, I committed to one blend of
+three strategies. From July 2024 to November 2026 it returned 11.7% a year after costs, with a Sharpe ratio of 0.99 and
+a maximum drawdown of 5.7%. Over the same months Bitcoin fell 5%, and a volume-weighted basket of the traded contracts
+lost about half its value. The blend has little exposure to the market (a beta of −0.05), so the benchmark that matters
+is Treasury bills. In excess of them it made 7.6% a year, with a 95% interval from −2% to +17%. The interval includes
+zero, so the holdout alone does not prove that the blend beats Treasury bills. ([Factor study](docs/factors.md), on a
+list drawn up every day from 695 perpetuals, 177 of them since delisted.)
+
+![Cumulative net return of the blend, its three parts and Treasury bills](docs/figures/factors.svg)
 
 <!-- RESULT factor_summary -->
-| net a year, after all costs | dev | holdout | holdout above bills [95%] | worst fall |
-| --- | ---: | ---: | ---: | ---: |
-| **Blend: learned model, trends, carry trade** | +17.2% | +11.7% | +7.6% [−2, +17] | −5.7% |
-| Factor model, learned (boosted trees) | +34.2% | +17.2% | +13.1% [−9, +35] | −19.7% |
-| Factor model, plain average | +14.0% | +16.9% | +12.9% [−5, +31] | −12.4% |
-| Buying pressure by takers | +21.0% | +19.8% | +15.7% [−2, +34] | −11.3% |
-| Trend of each coin, 7 to 56 days | +19.1% | +15.8% | +11.7% [−7, +31] | −12.0% |
-| Momentum, three weeks | +3.3% | +3.1% | −1.0% [−17, +15] | −14.2% |
-| Fundamentals, average of three factors | +10.0% | +6.3% | +2.2% [−16, +20] | −16.5% |
-| Carry trade, ten coins | +9.2% | +0.6% | −3.4% [−5, −2] | −1.3% |
-| Mean reversion, one week | −16.8% | −21.0% | −25.1% [−42, −8] | −79.2% |
-| Holding the market | +46.5% | −8.5% | −12.6% [−91, +66] | −86.2% |
+| net return a year | development | holdout | excess [95% CI] | Sharpe | max drawdown |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| **Blend** | +17.2% | +11.7% | +7.6% [−2, +17] | 0.99 | −5.7% |
+| Boosted trees | +34.2% | +17.2% | +13.1% [−9, +35] | 0.85 | −19.7% |
+| Time-series trend | +11.8% | +15.8% | +11.7% [−7, +31] | 0.78 | −12.0% |
+| Cash and carry | +3.6% | +0.6% | −3.4% [−5, −2] | −3.12 | −1.3% |
+| Taker imbalance | +13.5% | +19.8% | +15.7% [−2, +34] | 1.09 | −11.3% |
+| Momentum | −8.0% | +3.1% | −1.0% [−17, +15] | −0.08 | −14.2% |
+| Fundamentals | +13.0% | +6.3% | +2.2% [−16, +20] | 0.15 | −16.5% |
+| Mean reversion | −11.3% | −21.0% | −25.1% [−42, −8] | −1.95 | −79.2% |
 <!-- /RESULT -->
 
-![Sum of net returns of the blend and its three parts](docs/figures/factors.svg)
+The blend puts a third of the capital in each of the three strategies below it. The boosted trees forecast each coin's
+return over the next week from 38 inputs, and the portfolio buys the coins with high forecasts and shorts those with low
+ones. Time-series trend buys each of the 30 most traded coins after a rise and shorts it after a fall. Cash and carry
+buys a coin and shorts its perpetual while funding is high. Funding is the regular payment between long and short
+positions that keeps a perpetual close to the price of the coin. Taker imbalance ranks the coins by how much more
+takers, the traders who cross the spread, bought than sold over the last week.
 
-1. **The blend is the best candidate so far, and no more than that.** It made money in each of
-   the five half-years of the holdout, over which the market fell. Above Treasury bills its 95%
-   interval still includes zero, and it was chosen after many tries, so the promotion rule rejects it.
-2. **Buying pressure is the steadiest signal.** Coins that takers keep buying go on rising for
-   days, with the same result in both periods. The trades of another exchange
-   [show it as well](docs/strategies.md#one-look-at-another-exchange).
-3. **Momentum and mean reversion fail for the same reason.** A rise with buyers behind it tends to
-   go on, a rise without them tends to be given back. Each of the two bets on one case only.
-4. **The carry trade has stopped paying.** Funding fell below the yield of Treasury bills.
-5. **Fundamentals add little.** Cheap coins do no better. Coins that issue little new supply may.
+Returns are net of fees, spread, price impact and funding. The capital is held constant, so drawdowns are measured on
+the sum of daily returns. The development column covers July 2021 to June 2024, the months in which the boosted trees
+have a forecast. The last three columns are for the holdout. Excess returns and Sharpe ratios subtract the yield of
+Treasury bills on the whole capital. Futures strategies are usually reported without that deduction, because the margin
+earns the yield. Without it the blend has a Sharpe ratio of 1.52.
 
-The profit sits in the smaller coins, where costs are hardest to know.
+## Who is on the other side
 
-### How much of it is luck?
+Perpetual futures are a zero-sum game before fees. What one trader makes, another loses, and the exchange charges both.
+So if these profits are real, somebody pays for them and has a reason to go on paying. This is my reading of who that
+is.
 
-The blend was chosen after many tries. So the whole search was put together again, 272
-configurations over all six years, and every strategy was judged against all of them.
+| What is exploited | Who pays, and why they accept it | Why it has not been competed away |
+|---|---|---|
+| **Cash and carry** collects the price of leverage. | Traders with leveraged long positions, who pay funding every few hours. For them it is what leverage costs, without a loan or an expiry date. | It mostly has. Staying long Bitcoin cost 31% a year in 2021 and 3% in 2026, which is less than Treasury bills paid. |
+| **Time-series trend** follows moves that take weeks to run their course. | Small investors who buy while prices are falling, leveraged longs who are sold out by force, and holders who take a profit early. A fallen price looks cheap, a gain feels safer once it is taken, and a liquidation is not a choice. | It takes patience. The longest drawdown of the rule lasted 217 days. |
+| **Boosted trees** follow buying that is spread over weeks. | Market makers who sell into it. They earn the spread, want to be flat again soon and have no view on next week, when the buying usually goes on. On the short side, buyers who still pay high funding after the buying has dried up. | The profit sits in small contracts. With 50 million dollars instead of one, the Sharpe ratio of the trees falls from 0.85 to 0.36, and a short position in a small coin can end in a squeeze. |
+| **Queue imbalance** sees a price change a few seconds early. | Resting orders on the thin side of the book, filled just before the price moves against them. Market makers expect this, and on average the spread and a lower fee pay for it. | The move is smaller than the taker fee, so nobody can trade it away. |
 
-<!-- RESULT factor_trust -->
-|  | PBO | DSR | chance that the best of all worthless trials looks this good | holdout, a year on $100,000 (largest fall) |
-| --- | ---: | ---: | ---: | ---: |
-| Blend | 0.08 | 0.64 | 0.035 | +$12,109 (−$5,570) |
-| Blend, 200 contracts † | 0.08 | 0.74 | 0.028 (development) | +$19,777 (−$4,234) |
-| Learned model | 0.32 | 0.73 | 0.036 | +$18,357 (−$19,403) |
-| Buying pressure | 0.42 | 0.29 | 0.157 | +$20,969 (−$10,884) |
-| Trends | 0.50 | 0.20 | 0.465 | +$16,084 (−$11,888) |
-| Fundamentals | 0.56 | 0.03 | 1.000 | +$6,953 (−$16,032) |
-| Momentum | 0.65 | 0.00 | 1.000 | +$3,703 (−$14,006) |
-<!-- /RESULT -->
+Binance does not publish accounts, so this is an inference and not a measurement. The closest measurement comes from
+Hyperliquid, an exchange on a public blockchain. From March 2025 to June 2026 the people who traded there by hand lost
+1.1 billion dollars on the ten most traded contracts, two thirds of it in fees and a fifth in forced liquidations, while
+market makers gained 0.2 billion ([Jia et al. 2026](https://doi.org/10.4230/LIPIcs.AFT.2026.36)).
 
-- **PBO** is the probability that the settings are overfitted, **DSR** the deflated Sharpe ratio, for
-  which 0.95 would be enough. The third number needs no assumption about how alike the trials are.
-- The question of the third number is whether a strategy beats Treasury bills. The blend and the learned
-  model pass the usual line of 5%, but only just: with settings that are as sensible, such as another hour
-  of the day, the blend gets 2% to 14%. No other strategy comes near.
-- That they earn anything at all is more certain. By that easier question buying pressure passes too, with
-  0.034.
-- † The same blend on 200 contracts has the best numbers, but it was noticed through the holdout, which
-  therefore proves nothing for it. It is named for the months to come.
-- Contracts are chosen each day from what was listed and traded by then, and 177 of the 695 are gone
-  today. On the list of today the learned model would have seemed to make 30% a year in the holdout
-  instead of 17%. The [research note](docs/strategies.md#which-contracts-and-when) has the other mistakes
-  of this kind and what they would have been worth.
+I expect the trend, the buying and the queue to stay for a while. Small traders come to these contracts for the
+leverage, and most of the contracts are too small for a large fund. The carry trade shows how it can end: the payment
+fell to what Treasury bills pay, most likely because more capital now takes the other side. The factor study has [the
+numbers and the sources](docs/factors.md#who-is-on-the-other-side).
 
-`orpflow follow` judges the named strategies on every new month, with nothing running in between. When
-they count as approved or rejected was [written down](docs/strategies.md#when-it-is-decided) before the
-first of these months was looked at.
+## How much to trust the blend
 
-## Order flow, held for seconds
+- It fails the rule I had set for accepting a strategy. The rule asks for a deflated Sharpe ratio of at least 0.95. This
+  is the probability that the strategy is better than the best of about 130 worthless ones would look by luck. The blend
+  has 0.73, and the stricter formula of the original paper would give it 0.00 ([why I use a milder
+  one](docs/overfitting.md#strategy-by-strategy)). The rule also asks for a probability of backtest overfitting of at
+  most 0.20, which is how often the best configuration on half of the days ends up in the lower half on the rest. The
+  blend has 0.35. And the 95% interval has to lie above zero.
+- I reconstructed the search with 272 configurations and [published their daily
+  returns](reports/research/factors_trials.parquet). Corrected for all of them, and with both periods counted, the blend
+  beats Treasury bills with a p-value of 0.035. Only 10 of its 33 variants stay below 0.05, so this result depends on
+  details of the setup.
+- In the holdout, machine learning added nothing over a simple average. Boosted trees made 17.2% a year with a Sharpe
+  ratio of 0.85, and equal weights on four groups of factors made 16.9% with 0.96. In development the trees had been far
+  ahead, with 34% a year against 1%.
+- The contracts are selected without hindsight. Each day has its own list, which includes contracts that have been
+  delisted since. On the contracts most traded in November 2026, the boosted trees, fitted again on that list, would
+  have shown 30% a year in the holdout instead of 17%. The blend would have shown 13.0% instead of 11.7%, because the
+  trend rule does worse on that list.
+- Trading costs come from a model, and most of the profit of the trees comes from smaller contracts, where costs are
+  hardest to estimate.
 
-The best bid and ask of a liquid future change hundreds of times per second.
+The next test uses data from December 2026 on. The rule for approving or rejecting the blend was [committed in
+advance](docs/forward-test.md), together with a check of the cost model against live order books. The first decision
+will use the data up to the end of May 2027.
 
-1. **The queue forecasts the next seconds.** When more is waiting to buy than to sell at the
-   best prices, the price tends to rise. This holds on days that were never used to build the
-   model. Twelve further measures of order flow add almost nothing.
-2. **Trading on that alone did not pay.** Of 78 combinations of strategy, symbol and fee tier, 77
-   lost money, and the last cannot be told from zero.
-3. **It has a use: timing.** An order that must cross the spread saves 0.3 to 0.5 bps by crossing
-   when the forecast says so instead of at once. That takes a reaction within 100 ms; at one
-   second little is left.
-4. **Resting in the queue saves more**, about 2 bps at the lowest fee tier. That is the lower
-   maker fee at work and not the forecast, which did not improve on it.
+In both studies the model and the rules were committed before the holdout was opened. Errors found later were corrected
+and the holdout was computed again with the same settings, which moved the blend from 11.3% to 11.7% a year. The notes
+list every correction and say what the commit history can and cannot prove.
 
-Cost of executing 10,000 USD within a minute, compared with crossing the spread on arrival.
-Positive is money saved, in basis points, with 95% intervals over the ten holdout days.
+## What is in the repository
 
-<!-- RESULT execution -->
-| Saving per order, bps, holdout | BTCUSDT | ETHUSDT | XRPUSDT |
-| --- | ---: | ---: | ---: |
-| Timed by the forecast | +0.46 [+0.37, +0.56] | +0.33 [+0.24, +0.41] | +0.50 [+0.39, +0.61] |
-| Timed by its opposite | −0.30 [−0.35, −0.25] | −0.29 [−0.34, −0.23] | −0.39 [−0.48, −0.30] |
-| Passive, base fees | +1.91 [+1.85, +1.97] | +1.83 [+1.76, +1.91] | +2.15 [+1.81, +2.48] |
-| Passive, top VIP fees | +0.64 [+0.58, +0.71] | +0.56 [+0.50, +0.62] | +0.97 [+0.79, +1.16] |
-| Passive, before fees | −1.01 [−1.11, −0.91] | −1.10 [−1.18, −1.02] | −0.56 [−0.71, −0.41] |
-| Passive, crossing early on the forecast, base fees | +1.71 [+1.60, +1.81] | +1.59 [+1.50, +1.68] | +1.61 [+1.50, +1.71] |
-| Passive, stepping back on the forecast, base fees | +1.84 [+1.76, +1.92] | +1.77 [+1.64, +1.90] | +1.79 [+1.18, +2.39] |
-<!-- /RESULT -->
+- **A trading engine in Rust** for the order-flow study: features, forecast, orders, risk checks, integer accounting,
+  and a simulated exchange with latency and queue position. It takes about 50 ns per market event on one 2.1 GHz core.
+- **A live paper-trading service** on the same engine. A test feeds one market to the service and to the backtester and
+  requires every fill to be identical.
+- **A research pipeline in Python** for the factor study: a point-in-time panel that keeps delisted contracts, a daily
+  simulator with its own cost model, and statistical tests for overfitting.
+- **More than 300 tests** in Rust and Python, among them property tests for look-ahead, position limits and exact
+  accounting.
 
-![Saving per order against crossing on arrival](docs/figures/execution.svg)
+If you want to read code, start with [`exchange.rs`](crates/core/src/exchange.rs) (how simulated orders are filled),
+[`parity.rs`](crates/live/tests/parity.rs) (the live service and the backtester must produce the same fills),
+[`simulate.py`](python/orpflow/factors/simulate.py) (how daily target weights are traded and charged for costs) and
+[`snooping.py`](python/orpflow/snooping.py) (overfitting statistics that count every configuration tried).
 
-A first look at 2.7 hours of live data in December 2026, almost three years after the last day the
-model was fitted on, agrees with these numbers. That is one afternoon and no proof.
+The first version of this project, from December 2025, had a risk engine in OCaml that no order ever reached and three
+paper brokers that the backtest did not use. Its code is kept in `legacy/` for reference and is not built. [ADR
+001](docs/adr/001-multi-language-architecture.md) explains what went wrong and why there is one engine now.
 
-The [research note](docs/strategies.md) has the method of both studies, the tests against luck and
-overfitting, what the results depend on, and the limits.
+## Running it
 
-<!-- METRICS_START -->
-## Live Performance
-
-Paper trading, no real money. The service is not deployed at the moment, so there is nothing to
-show yet.
-<!-- METRICS_END -->
-
-## Quick start
-
-Needs Rust 1.97 and Python 3.11 or later.
+Linux or macOS, Rust 1.89 or later, Python 3.11 or later. The package and its command still use the project's original
+name, `orpflow`.
 
 ```bash
-make setup   # virtual environment, with the engine built into it
-make test    # Rust and Python tests
-make run     # live paper trading, http://localhost:8000/status
+make setup                   # virtual environment, with the engine built into it
+source .venv/bin/activate
+make test                    # Rust and Python tests
+orpflow report               # rebuilds every table and figure here from the committed results
+make run                     # live paper trading, http://localhost:8000
 ```
 
-The service uses public market data. It needs no API key and cannot place a real order. The package and
-its command still carry the project's first name, `orpflow`.
+`orpflow report` takes less than a minute, needs no download, and leaves `git diff` empty (another version of Matplotlib
+may redraw the figures slightly). The service uses public market data, needs no API key and cannot send a real order.
+Its features need ten minutes of data before the first order.
 
-To repeat the order-flow study (6 GB on disk):
+<details>
+<summary>Repeating the studies from the raw data</summary>
 
 ```bash
-make data                                              # download and verify the ticks
-make study                                             # development days
-.venv/bin/orpflow study --split holdout --again        # holdout, with the frozen model
+# Order flow: downloads 14 GB, keeps 6
+orpflow ingest
+orpflow study --split dev
+orpflow study --split holdout --again
+
+# Factors: keeps 2 GB, about two hours
+orpflow panel
+orpflow fundamentals
+orpflow factors --split dev
+orpflow factors --split holdout --again
+orpflow trials               # the 272 configurations
+orpflow evidence             # placebos, cross-validation, delays, costs, account sizes
+orpflow bias                 # survivorship and selection bias
+orpflow attribution          # forecast quality, sides, concentration, cost of leverage
 ```
 
-To repeat the factor study (2 GB, about two hours, half of them for the last three lines):
+The holdout commands refuse to run twice. `--again` repeats the published computation with the frozen settings.
+Fundamentals will differ a little, because their free sources revise old values.
 
-```bash
-.venv/bin/orpflow panel                                # bars and funding of every contract
-.venv/bin/orpflow fundamentals                         # supply and fees of the coins
-.venv/bin/orpflow factors --split dev
-.venv/bin/orpflow factors --split holdout --again
-.venv/bin/orpflow trials                               # all 272 configurations of the search
-.venv/bin/orpflow evidence                             # attempts to break the result
-.venv/bin/orpflow bias                                 # the usual mistakes, made on purpose
-```
+</details>
 
-`orpflow report` then writes the tables and figures of these pages.
+## Documentation
 
-## How it is built
-
-```
- Binance archive ──► python/orpflow ──► studies, statistics, this page
-                          │
-                      crates/py      (order flow only: factors are daily and stay in Python)
-                          │
-                      crates/core    features · forecast · strategy · orders · risk
-                          │          simulated exchange · ledger · cost analysis
-                      crates/live
-                          │
- Binance WebSockets ──► orpflow-live ──► HTTP API, SQLite
-```
-
-- **One engine.** The backtester and the live service run the same code. A test sends the same
-  market through both and requires identical orders.
-- **Pessimistic fills.** Latency, a place at the back of the queue, and displayed size that can
-  be used only once.
-- **Exact accounting.** Integer arithmetic. Equity closes to the last digit after any sequence
-  of fills.
-- **Risk in process.** Position, size, price, rate and drawdown limits, a kill switch that
-  survives restarts, and a weekly pause for Shabbat.
-
-| Document | Content |
+| | |
 |---|---|
-| [Research note](docs/strategies.md) | Both studies: data, method, results, limits |
-| [Architecture](docs/architecture.md) | The engine step by step, the simulated exchange, what the tests guarantee |
-| [Deployment](docs/deployment.md) | Running it locally and on Render, settings, HTTP API |
-| [ADR 001](docs/adr/001-multi-language-architecture.md), [ADR 002](docs/adr/002-paper-trading-only.md) | Why Rust and Python only, why paper trading only |
-
-`legacy/` holds the previous version of the project. Nothing uses it.
+| [Order-flow study](docs/order-flow.md) | Signal, stand-alone strategies, execution, sensitivity to latency and queue position |
+| [Factor study](docs/factors.md) | Data, strategies, results, attribution, costs, risk, limitations |
+| [Overfitting and selection bias](docs/overfitting.md) | Multiple testing, placebos, cross-validation, survivorship bias |
+| [Forward test](docs/forward-test.md) | The rule for new data, the cost measurement, a test on another exchange |
+| [Architecture](docs/architecture.md) | The engine step by step, the simulated exchange, what the tests check |
+| [Running the live service](docs/deployment.md) | Settings, HTTP API, deployment |
 
 ## Disclaimer
 
-For research and education. Results come from simulation and say nothing certain about real
-trading or the future. Not financial advice. Not affiliated with Binance.
+For research and education. The results come from simulation and may not carry over to live trading or to future
+returns. This is not financial advice, and the project is not affiliated with Binance.
 
 ## License
 
