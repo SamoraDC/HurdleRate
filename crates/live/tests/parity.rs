@@ -1,9 +1,11 @@
-//! The service has to do exactly what the backtester does with the same events.
+//! The service has to do exactly what the backtester does with the same events: the same fills,
+//! and the same cost for every parent order.
 
 mod common;
 
 use common::*;
 use orpflow_core::backtest::{self, Quotes, Trades};
+use orpflow_core::types::Side;
 use orpflow_live::{config, start};
 use serde_json::Value;
 
@@ -34,6 +36,30 @@ fn market() -> impl FnMut(usize, i64) -> [i64; 6] {
         let bid = middle + drift[symbol];
         [bid, 1 + random(400), bid + 1 + random(2), 1 + random(400), 1 + random(300), random(2)]
     }
+}
+
+/// Order, time, whether it bought, ticks, lots, and whether it rested in the book.
+type Fill = (u64, i64, bool, i64, i64, bool);
+
+/// What the service stored for one account, oldest first.
+fn recorded_fills(rows: &[Value], book: &str, tick: f64, lot: f64) -> Vec<Fill> {
+    let units = |v: &Value, unit: f64| (v.as_f64().unwrap() / unit).round() as i64;
+    let mut out: Vec<Fill> = rows
+        .iter()
+        .filter(|v| v["book"] == *book)
+        .map(|v| {
+            (
+                v["order_id"].as_u64().unwrap(),
+                v["ts"].as_i64().unwrap(),
+                v["side"] == "buy",
+                units(&v["price"], tick),
+                units(&v["qty"], lot),
+                v["maker"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    out.reverse(); // the database lists the newest first
+    out
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -108,7 +134,9 @@ async fn the_service_reproduces_the_backtester() {
     })
     .await;
     let setup = config::load(&file).unwrap();
-    let mut compared = 0;
+    let fills = array(&service, "/trades?limit=1000").await;
+    assert!(fills.len() < 1000, "the page is full: older fills are missing");
+    let (mut compared, mut same_fills) = (0, 0);
     for (i, (symbol, ..)) in SYMBOLS.into_iter().enumerate() {
         let narrow = |c: &[i64]| c.iter().map(|v| *v as i32).collect::<Vec<i32>>();
         let q: Vec<Vec<i32>> = recorded[i].quotes[1..].iter().map(|c| narrow(c)).collect();
@@ -120,9 +148,22 @@ async fn the_service_reproduces_the_backtester() {
         let price = f64::from(q[0][0] + q[2][0]) / 2.0 * setup.grids[i].tick();
         for (j, strategy) in setup.config.strategies.iter().enumerate() {
             let engine = setup.engine(i, j, price);
-            let expected = backtest::run(&engine, &quotes, &trades, 60_000).unwrap().parents;
+            let run = backtest::run(&engine, &quotes, &trades, 60_000).unwrap();
             let book = format!("{symbol}/{}", strategy.name);
-            for p in expected.iter().filter(|p| p.start + 60_000 < end) {
+            let simulated: Vec<_> = run
+                .executed
+                .iter()
+                .filter(|x| x.fill.ts < end)
+                .map(|x| {
+                    let f = x.fill;
+                    (x.order, f.ts, f.side == Side::Buy, f.px, f.qty, f.maker)
+                })
+                .collect();
+            let mut live = recorded_fills(&fills, &book, engine.tick, engine.lot);
+            live.retain(|f| f.1 < end);
+            assert_eq!(live, simulated, "{book}");
+            same_fills += live.len();
+            for p in run.parents.iter().filter(|p| p.start + 60_000 < end) {
                 let same = |v: &Value| v["book"] == *book && v["start"] == p.start;
                 let live = reported.iter().find(|v| same(v)).unwrap_or_else(|| panic!("{p:?}"));
                 for (key, value) in [
@@ -140,5 +181,6 @@ async fn the_service_reproduces_the_backtester() {
         }
     }
     assert!(compared >= 6 * 3, "only {compared} parents compared");
+    assert!(same_fills >= 100, "only {same_fills} fills compared");
     service.stop().await.unwrap();
 }

@@ -11,8 +11,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use orpflow_core::calendar::{Session, Shabbat};
-use orpflow_core::engine::REJECT_NAMES;
 use orpflow_core::ledger::Fees;
+use orpflow_core::risk::Reject;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -27,6 +27,19 @@ use tokio::sync::{Semaphore, oneshot, watch};
 /// The engine publishes four times a second; this much silence means it is stuck.
 const ENGINE_STALE: Duration = Duration::from_secs(5);
 const MAX_LIMIT: i64 = 1000;
+const INDEX: &str = "\
+Paper trading on public Binance market data. No real orders are sent.
+The features need ten minutes of data after a start. Until then /status shows warm: false.
+
+/status              position, equity, forecast and state of every paper account
+/metrics             execution cost, saving against crossing the spread, forecast quality
+/daily               mean cost and saving by UTC day
+/parents             latest parent orders
+/trades              latest fills
+/health              200 while every feed delivers and results are stored
+/live                200 while the process works
+/metrics/prometheus  the same numbers for Prometheus
+";
 
 pub struct App {
     pub snapshot: watch::Receiver<Snapshot>,
@@ -48,6 +61,7 @@ type Shared = State<Arc<App>>;
 
 pub fn router(app: Arc<App>) -> Router {
     Router::new()
+        .route("/", get(|| async { INDEX }))
         .route("/live", get(live))
         .route("/health", get(health))
         .route("/status", get(status))
@@ -181,8 +195,8 @@ async fn prometheus(State(app): Shared) -> Response {
     let _ = writeln!(out, "# TYPE orpflow_book_rejects_total counter");
     for b in &books {
         let Some(s) = &b.status else { continue };
-        for (reason, n) in REJECT_NAMES.iter().zip(s.counters.rejects) {
-            let book = &b.book;
+        for (why, n) in Reject::ALL.iter().zip(s.counters.rejects) {
+            let (book, reason) = (&b.book, why.name());
             let _ = writeln!(
                 out,
                 "orpflow_book_rejects_total{{book=\"{book}\",reason=\"{reason}\"}} {n}"

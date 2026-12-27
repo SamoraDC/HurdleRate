@@ -245,7 +245,7 @@ async fn the_binary_passes_its_healthcheck_and_stops_on_sigterm() {
     let binary = env!("CARGO_BIN_EXE_orpflow-live");
     let healthcheck = || {
         let mut c = tokio::process::Command::new(binary);
-        c.arg("healthcheck").env("PORT", port.to_string());
+        c.arg("healthcheck").env("PORT", port.to_string()).stderr(std::process::Stdio::null());
         c
     };
     assert!(!healthcheck().status().await.unwrap().success(), "nothing is listening yet");
