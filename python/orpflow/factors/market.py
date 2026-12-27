@@ -80,6 +80,8 @@ def load(
     """
     path = path or data_dir() / "factors" / f"{source}_daily.parquet"
     d0, d1 = (int(np.datetime64(d, "D").astype(int)) for d in (first, last))
+    if not path.exists():
+        raise FileNotFoundError(f"{path} is missing: run `orpflow panel` first")
     h = f"{exec_hour:02d}"
     columns = ["contract", "day", "alive", *FIELDS, f"px_{h}", f"vol_{h}", f"fund_{h}"]
     rows = pq.read_table(path, columns=columns, filters=pc.field("day") <= d1)

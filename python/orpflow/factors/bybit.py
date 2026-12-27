@@ -1,8 +1,9 @@
-"""Buying pressure measured on another exchange: one test, planned before it was run.
+"""Taker imbalance measured on another exchange: one test, planned before it was run.
 
-The plan and the prediction are in ``docs/strategies.md``, committed as ``cb1b123``. The registered
-strategy stays as it is. Only the dollars that takers bought and sold come from Bybit, added up from
-every trade in its public archive. Of the trades one line per contract and day is kept.
+The plan and the prediction are in ``docs/plan-2026-12-24.md``, committed as ``cb1b123``. The
+registered strategy stays as it is. Only the dollars that takers bought and sold come from Bybit,
+added up from every trade in its public archive. Of the trades one line per contract and day is
+kept.
 """
 
 from __future__ import annotations

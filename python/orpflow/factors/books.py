@@ -1,9 +1,9 @@
-"""What trading really costs, from the live books of the hour in which the study trades.
+"""Trading costs measured on live order books, in the hour in which the study trades.
 
 The monthly check uses the cost model, so it cannot tell whether the model is right. Here the books
 of all contracts that the two named strategies traded in November 2026 are recorded, and the same
 orders are priced twice: with what the books showed, and with what the model says about the same
-nights. The plan is in ``docs/strategies.md``, committed as ``cb1b123`` before the first night.
+nights. The plan is in ``docs/plan-2026-12-24.md``, committed as ``cb1b123`` before the first night.
 """
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-"""Attempts to break the result: what the learned model finds when there is nothing to find.
+"""Robustness tests: placebos, purged cross-validation, delays, higher costs, account sizes.
 
 * **Placebos.** The model is fitted on a shuffled target. Whatever it earns then is a mistake in the
   machinery of fitting and trading. It says nothing about the choice of contracts: see ``bias``.

@@ -1,4 +1,4 @@
-"""How likely is it that a strategy looks good only because many were tried?
+"""Selection bias by strategy: PBO, deflated Sharpe ratio and p-values adjusted for the search.
 
 Computed from published files alone: the daily returns of all trials, and the results of the two
 splits. Three answers, from the most to the least forgiving:

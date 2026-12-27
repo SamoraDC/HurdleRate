@@ -98,6 +98,9 @@ def test_scores_are_even_ranks_and_ties_share_a_rank():
     assert scores(np.array([[0.0, 0.0, 1.0, np.nan, 1.0]]), member)[0, :3] == pytest.approx(
         [-0.5, -0.5, 1]
     )
+    for infinite in (np.inf, -np.inf):
+        ranks = scores(np.array([[1.0, 2.0, infinite, 3.0, 1.0]]), member)[0]
+        assert ranks[[0, 1, 3]] == pytest.approx([-1, 0, 1]) and np.isnan(ranks[2])
 
 
 def test_neutral_books_have_no_dollar_or_market_exposure():

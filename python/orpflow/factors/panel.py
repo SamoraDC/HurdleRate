@@ -278,18 +278,24 @@ def refresh(last_month: str, workers: int = 3) -> dict[str, int]:
     """
     root, out = archive_dir(), data_dir() / "factors"
     out.mkdir(parents=True, exist_ok=True)
+    print("listing the contracts", flush=True)
     perps = [s for s in archive.folders(PERP_BARS) if s.endswith("USDT")]
     listed = set(archive.folders(SPOT_BARS))
     spots = sorted({s for p in perps for s in (p, spot_pair(p)) if s in listed})
-    archive.mirror([f"{FUNDING}/{s}" for s in perps], root, "2019-12", last_month)
-    for base, symbols in ((PERP_BARS, perps), (SPOT_BARS, spots)):
-        archive.mirror([f"{base}/{s}/1h" for s in symbols], root, "2019-12", last_month)
+    wanted = {"funding payments": [f"{FUNDING}/{s}" for s in perps]}
+    wanted["bars of the perpetuals"] = [f"{PERP_BARS}/{s}/1h" for s in perps]
+    wanted["bars of the spot pairs"] = [f"{SPOT_BARS}/{s}/1h" for s in spots]
+    for what, prefixes in wanted.items():
+        print(f"{what} of {len(prefixes)} symbols", flush=True)
+        found = archive.mirror(prefixes, root, "2019-12", last_month)
+        print(f"  {found['files']:,} files, {found['fetched']:,} of them new", flush=True)
     # A contract listed after ``last_month`` has a folder in the archive but no file yet.
     perps = [s for s in perps if (root / PERP_BARS / s / "1h").exists()]
     spots = [s for s in spots if (root / SPOT_BARS / s / "1h").exists()]
     (out / "bills.csv").write_bytes(archive._get(BILLS))
     last = int((np.datetime64(last_month, "M") + 1).astype("datetime64[D]").astype(int)) - 1
     rows = {}
+    print("last days of delisted contracts, then the daily tables", flush=True)
     with ProcessPoolExecutor(workers) as pool, ThreadPoolExecutor(8) as threads:
         gaps = pool.map(partial(_missing_days, last=last), perps, chunksize=8)
         filled = [(s, days) for s, days in zip(perps, gaps, strict=True) if days]

@@ -61,6 +61,14 @@ def test_newey_west_by_hand():
     assert stats.mean_test(x).t == pytest.approx(1.5 / np.sqrt(variance))
 
 
+def test_values_that_overlap_need_more_lags():
+    """Each value is the mean of the next seven days, so neighbours share six of them."""
+    x = np.random.default_rng(4).normal(size=2006)
+    overlapping = np.convolve(x, np.ones(7) / 7, "valid")
+    plain, wide = (stats.mean_test(overlapping, lags=k) for k in (0, 28))
+    assert 2 < (wide.hi - wide.lo) / (plain.hi - plain.lo) < 3.2
+
+
 def test_ticks_counted_as_independent_would_overstate_significance():
     """Why inference is done on days: an autocorrelated series with zero mean looks
     significant far too often when its points are treated as independent."""

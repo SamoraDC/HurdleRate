@@ -34,27 +34,27 @@ class MeanTest:
         return f"{self.mean:.4g} [{self.lo:.4g}, {self.hi:.4g}] t={self.t:.1f} n={self.n}"
 
 
-def _standard_error(x: np.ndarray) -> float:
+def _standard_error(x: np.ndarray, lags: int | None = None) -> float:
     """Standard error of the mean of days that may resemble their neighbours.
 
-    Newey and West (1987), with the usual number of lags. Market regimes outlast a day, and
-    what depends on them is autocorrelated even between days that are six days apart. In
-    short samples the correction is noisy, so it is only allowed to widen the interval.
+    Newey and West (1987), with the usual number of lags unless another is given. Market regimes
+    outlast a day, and what depends on them is autocorrelated even between days that are six days
+    apart. In short samples the correction is noisy, so it is only allowed to widen the interval.
     """
     n, d = len(x), x - x.mean()
-    lags = min(n - 1, int(4 * (n / 100) ** (2 / 9)))
+    lags = min(n - 1, int(4 * (n / 100) ** (2 / 9)) if lags is None else lags)
     own = float(d @ d)
     shared = sum((1 - k / (lags + 1)) * float(d[k:] @ d[:-k]) for k in range(1, lags + 1))
     return sqrt(max(own, own + 2 * shared) / (n - 1) / n)
 
 
-def mean_test(daily: np.ndarray, confidence: float = 0.95) -> MeanTest:
+def mean_test(daily: np.ndarray, confidence: float = 0.95, lags: int | None = None) -> MeanTest:
     x = np.asarray(daily, float)
     x = x[np.isfinite(x)]
     n = len(x)
     if n < 2:
         raise ValueError("need at least two days")
-    mean, se = float(x.mean()), _standard_error(x)
+    mean, se = float(x.mean()), _standard_error(x, lags)
     half = float(student_t.ppf(0.5 + confidence / 2, n - 1)) * se
     return MeanTest(mean, mean - half, mean + half, mean / se if se > 0 else np.nan, n)
 
