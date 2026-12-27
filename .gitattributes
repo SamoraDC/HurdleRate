@@ -2,3 +2,8 @@
 data/processed/features.parquet filter=lfs diff=lfs merge=lfs -text
 # The published results are small, and the tests read them: they work in a clone without Git LFS too.
 reports/**/*.parquet -filter -diff -merge -text
+
+# What GitHub counts as this project: not the first version, not tool settings, not generated files.
+legacy/** linguist-vendored
+.claude/** linguist-vendored
+reports/research/** linguist-generated
