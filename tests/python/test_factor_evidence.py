@@ -210,6 +210,10 @@ def made_up(monkeypatch):
         "rank_ic": rng.normal(0.03, 0.1, 300).tolist(),
         "fifths": [-0.01, 0.0, 0.0, 0.0, 0.01],
         "sides": {"model/boosted": [0.1, 0.1]},
+        "parts": {
+            n: {"price": 0.1, "funding": 0.01, "costs": -0.02, "net": 0.09}
+            for n in ("model/boosted", "blend/boosted")
+        },
         "blend": {
             "contracts": 200,
             "with_profit": 0.5,

@@ -7,6 +7,7 @@ A description and not a search: nothing is chosen here, and no trial is added. F
   return by fifth of the forecast, both net of the market.
 * **Sides.** What long and short positions earned net of the market, before trading costs.
 * **Contracts.** How much of the profit of the blend comes from its best contracts and days.
+* **Parts.** What each third of the blend adds, split into price, funding and trading costs.
 * **Coins.** What Bitcoin and Ether did over the same days, because the market basket of the study
   is a rebalanced average that nobody held.
 * **The other side.** What long positions paid in funding, year by year, and whether the coins that
@@ -26,12 +27,13 @@ from orpflow.factors.portfolio import scores
 from orpflow.factors.premia import holding_return
 from orpflow.factors.simulate import Book
 from orpflow.factors.strategies import STRATEGIES
-from orpflow.factors.study import CONFIG, Study
+from orpflow.factors.study import CONFIG, Result, Study
 from orpflow.factors.suite import period
 
 LEAST = 30  # contracts that a day needs for a correlation
 SPLIT = ("model/boosted", "trend/horizons")
 PRIMARY = "blend/boosted"
+PARTS = {"model/boosted": (0,), "trend/horizons": (1,), "carry/ten_coins": (2, 3)}  # its books
 COINS = ("BTCUSDT", "ETHUSDT")
 FIRST_WHOLE_YEAR = 2021  # development starts in October 2020
 
@@ -91,6 +93,17 @@ def concentration(by_contract: np.ndarray, holdings: np.ndarray, count: int = 10
     }
 
 
+def sources(result: Result, use: np.ndarray) -> dict[str, float]:
+    """Yearly return on the days ``use``, split into price, funding and trading costs."""
+    mean = {
+        k: float(result.part(k)[use].mean()) * YEAR
+        for k in ("price", "funding", "fees", "spread", "impact")
+    }
+    costs = mean["fees"] + mean["spread"] + mean["impact"]
+    out = {"price": mean["price"], "funding": mean["funding"], "costs": -costs}
+    return {k: round(v, 4) for k, v in (out | {"net": sum(out.values())}).items()}
+
+
 def change(close: np.ndarray, first: int, last: int) -> float:
     """Price change from the close before day ``first`` to the close of day ``last``."""
     return round(float(close[last] / close[first - 1] - 1), 4)
@@ -130,6 +143,7 @@ def evaluate(last: date | None = None) -> dict:
     after = s.next_week * s.vol * np.sqrt(CONFIG["learned"]["horizon_days"] / YEAR)
     ic, earned = rank_ic(rank, s.next_week), holding_return(m)
     whole = STRATEGIES[PRIMARY](s)
+    assert len(whole.books) == sum(map(len, PARTS.values()))
     by_contract = np.sum([b.by_contract for b in whole.books], axis=0)
     holdings = np.sum([b.holdings for b in whole.books], axis=0)
     sides = {n: by_side(STRATEGIES[n](s).books[0], earned, s.member, s.beta) for n in SPLIT}
@@ -154,6 +168,11 @@ def evaluate(last: date | None = None) -> dict:
                 for n, x in sides.items()
             },
             "blend": concentration(by_contract[use], holdings[use]),
+            "parts": {
+                n: sources(Result(tuple(whole.books[k] for k in books)), use)
+                for n, books in PARTS.items()
+            }
+            | {PRIMARY: sources(whole, use)},
             "coins": {n: change(m.close[:, list(m.names).index(n)], start, stop) for n in COINS},
             "buying_goes_on": round(float(np.nanmean(bought[start : stop + 1])), 3),
         }

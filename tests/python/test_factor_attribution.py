@@ -7,6 +7,7 @@ from test_factors import make_market
 from orpflow.factors import attribution
 from orpflow.factors.premia import holding_return
 from orpflow.factors.simulate import Costs, simulate
+from orpflow.factors.study import Result
 
 
 def test_the_rank_ic_knows_a_perfect_forecast_from_noise():
@@ -83,3 +84,16 @@ def test_a_signal_that_goes_on_is_told_from_one_that_does_not():
     assert np.isnan(attribution.goes_on(lasting, member)[-7:]).all(), (
         "nothing is known after the end"
     )
+
+
+def test_the_sources_of_a_return_add_up_to_it():
+    rng = np.random.default_rng(3)
+    px = 50 * np.exp(np.cumsum(rng.normal(0, 0.02, (30, 4)), axis=0))
+    w = np.tile([0.3, 0.2, -0.3, -0.2], (30, 1))
+    costs = Costs(np.full((30, 4), 5.0), lambda day, dollars: np.full(4, 3.0), 4.0, 1.0)
+    books = tuple(simulate(make_market(px), share * w, costs, capital=1000) for share in (0.5, 1))
+    use = np.arange(30) > 4
+    out = attribution.sources(Result(books), use)
+    net = sum(b.net[use].mean() for b in books) * 365
+    assert out["net"] == pytest.approx(net, abs=1e-4) and out["costs"] < 0
+    assert out["net"] == pytest.approx(out["price"] + out["funding"] + out["costs"], abs=2e-4)

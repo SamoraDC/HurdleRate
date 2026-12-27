@@ -179,6 +179,18 @@ def concentration_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
     return ["blend", *SPLITS], rows
 
 
+def part_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
+    """What each third of the blend adds to its return, by source."""
+    header = ["points of the blend, a year"]
+    header += ["price, holdout", "funding, holdout", "costs, holdout", "net, holdout", "net, dev"]
+    dev, holdout = (e.attribution[s]["parts"] for s in SPLITS)
+    rows = []
+    for name, found in holdout.items():
+        cells = [_percent(found[k]) for k in ("price", "funding", "costs", "net")]
+        rows.append([SHORT[name], *cells, _percent(dev[name]["net"])])
+    return header, rows
+
+
 def funding_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
     """What leverage cost: funding paid by long positions, next to Treasury bills."""
     found, last = e.attribution["funding"], np.datetime64(e.attribution["last"])
@@ -208,4 +220,5 @@ ROWS = {
     "factor_forecast": forecast_rows,
     "factor_concentration": concentration_rows,
     "factor_funding": funding_rows,
+    "factor_parts": part_rows,
 }

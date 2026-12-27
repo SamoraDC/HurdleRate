@@ -359,15 +359,28 @@ in the holdout.
 
 ### Who is on the other side
 
-Perpetual futures are a zero-sum game before fees: what one side makes the other side loses, and the exchange charges
-both. A strategy that keeps making money therefore needs somebody who keeps losing it and has a reason to. Binance does
-not publish accounts, so the following is my reading of the literature and of what the data show. I did not observe who
-trades.
+Perpetual futures are a zero-sum game before fees: what one side makes, the other side loses, and the exchange charges
+both. A strategy that keeps making money therefore needs somebody who keeps losing it and has a reason to. It also has
+to do something for that money that others would rather not do. Binance does not publish accounts, so this is my reading
+of the literature and of the data. I did not observe who trades.
 
-**Cash and carry is paid by leveraged longs.** A perpetual gives several times the capital in exposure without a loan or
-an expiry date, and funding is the price of that. Schmeling et al. (2023) trace the large gap between crypto futures and
-spot prices to small investors who chase the trend and want leverage, and to a shortage of capital that takes the other
-side, because margins and liquidations make that risky.
+<!-- RESULT factor_parts -->
+| points of the blend, a year | price, holdout | funding, holdout | costs, holdout | net, holdout | net, dev |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Boosted trees | +7.0% | +0.8% | −1.8% | +6.0% | +11.8% |
+| Time-series trend | +5.7% | +0.3% | −0.7% | +5.3% | +4.0% |
+| Cash and carry | +0.3% | +0.3% | −0.3% | +0.4% | +1.4% |
+| Blend | +13.0% | +1.4% | −2.8% | +11.7% | +17.2% |
+<!-- /RESULT -->
+
+Half of the profit of the blend comes from the trees and almost half from the trend rule. Carry adds next to nothing.
+Most of it is a gain in price and little is funding.
+
+**Cash and carry** is paid by traders with leveraged long positions. A perpetual gives them several times their capital
+in exposure without a loan or an expiry date, and funding is the price of that. Schmeling et al. (2023) trace the large
+gap between crypto futures and spot prices to small investors who chase the trend and want leverage, and to a shortage
+of capital that takes the other side. The strategy is paid for taking that side, together with the risk of margin calls
+when prices jump.
 
 <!-- RESULT factor_funding -->
 | a year | 2021 | 2022 | 2023 | 2024 | 2025 | 2026, to November |
@@ -382,35 +395,40 @@ The first two rows are what a long position paid in funding. In 2021 it was 31% 
 paid nothing. In 2025 and 2026 it was close to the yield of Treasury bills, which leaves nothing for whoever takes the
 other side. He et al. (2024) also find that the gaps shrink over time. This is why the carry trade stopped paying.
 
-**Trend following is paid by people who trade against a move that is not over.** After the collapses of Terra and FTX in
+**The trend rule** is paid by people who trade against a move that is not over. After the collapses of Terra and FTX in
 2022 large investors sold and small ones bought (Cornelli et al. 2023), and by then about three quarters of the users of
 crypto apps had probably lost money on their first purchase (Auer et al. 2022). Leverage adds sellers who have no
-choice. The rule made money in each of the [five worst weeks](#risk) of the market since July 2021. On the way up, the
-other side is whoever takes a profit early. Following a trend is uncomfortable, with one drawdown of 217 days, and that
-keeps others from doing it.
+choice. On the way up, the other side is whoever takes a profit early. The rule is paid for patience: it buys what has
+already risen, sells what has already fallen, and once went 217 days without a new high.
 
-**Taker imbalance and the boosted trees are paid by those who sell into steady buying.** Buying is spread over weeks.
-The coins that takers bought most in one week tend to be the ones that they buy most in the next, with a rank
-correlation of 0.55 in development and 0.50 in the holdout, in line with what is known for shares, where large orders
-are split into many small ones (Tóth et al. 2015). A market maker who sells to these buyers earns the spread and wants
-to be flat again soon, so the quote has no reason to reflect next week. On the short side the trees sell coins whose
-buyers pay high funding although the buying has dried up. Most of this happens in small contracts. The Sharpe ratio of
-the trees falls from 0.85 with one million dollars to 0.36 with fifty, so a large fund has little to gain from competing
-it away.
+**The boosted trees** are paid by those who sell into steady buying. Buying is spread over weeks, in line with what is
+known for shares, where large orders are split into many small ones (Tóth et al. 2015). A market maker who sells to
+these buyers earns the spread and wants to be flat again soon, so the quote has no reason to reflect next week. On the
+short side the trees sell coins whose buyers pay high funding although the buying has dried up. They are paid for
+holding small, volatile coins for a week, which market makers do not want to do and large funds cannot do at their size.
 
-One popular explanation does not fit. If small traders overpaid for coins with extreme days, as they do for lottery
-tickets, avoiding those coins should have paid. It lost 25% a year in the holdout.
+An explanation is only worth something if it could be wrong. These are five things that should follow from it:
 
-**The nearest measurement** comes from Hyperliquid, where every account is public. Jia et al. (2026) follow 730,000 of
-them from March 2025 to June 2026. On the ten most traded contracts, people who trade by hand lost 1.11 billion dollars:
-725 million in fees, 226 million in forced liquidations and 154 million in their other trades. Market makers gained 208
-million. Each trade is valued two hours later, so these figures say who loses in general and not who pays for positions
-held for days.
+| If the explanation is right | In the data |
+|---|---|
+| Leverage is expensive when small investors rush in, and gets cheaper as more capital takes the other side. | Yes. Funding on Bitcoin fell from 31% a year in 2021 to about the yield of Treasury bills in 2025 and 2026. |
+| The trend rule earns most when leveraged positions are closed by force. | Yes. The [five worst weeks](#risk) of the market brought 33 of the 74 points that it has made since July 2021. In the next three it lost 5. |
+| Taker buying goes on after the signal, whichever exchange it is measured on. | Yes. From one week to the next its rank correlation across coins is 0.55 in development and 0.50 in the holdout. [Measured on Bybit](forward-test.md#one-test-on-another-exchange), the signal works as well. |
+| The profit shrinks with size, so large funds stay away. | Yes. The Sharpe ratio of the trees falls from 0.85 with one million dollars to 0.36 with fifty. |
+| Small traders overpay for coins with extreme days, as they do for lottery tickets, so avoiding those coins pays. | No. It lost 25% a year in the holdout. |
 
-I expect the trend and the taker imbalance to stay for a while, because the people who pay have reasons that do not go
-away with one bad year, and because the profit is too small or too uncomfortable for most of those who could compete for
-it. That is an argument and not evidence, and carry shows how such a profit ends. The [forward test](forward-test.md)
-will show whether I am right.
+I made these comparisons after the results were known, so they support the explanation less than a forecast would.
+
+The nearest thing to a measurement comes from Hyperliquid, where every account is public. Jia et al. (2026) follow
+730,000 of them from March 2025 to June 2026. On the ten most traded contracts, people who trade by hand lost 1.11
+billion dollars: 725 million in fees, 226 million in forced liquidations and 154 million in their other trades. Market
+makers gained 208 million. Each trade is valued two hours later, so these figures say who loses in general and not who
+pays for positions held for days.
+
+I expect the trend and the buying to stay for a while. The people who pay have reasons that do not go away with one bad
+year, and the profit is too small or too uncomfortable for most of those who could compete for it. That is an argument
+and not evidence, and carry shows how such a profit ends. The [forward test](forward-test.md) will show whether I am
+right.
 
 ## Sensitivity
 

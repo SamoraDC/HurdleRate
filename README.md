@@ -62,25 +62,26 @@ earns the yield. Without it the blend has a Sharpe ratio of 1.52.
 ## Who is on the other side
 
 Perpetual futures are a zero-sum game before fees. What one trader makes, another loses, and the exchange charges both.
-So if these profits are real, somebody pays for them and has a reason to go on paying. This is my reading of who that
-is.
+So if these profits are real, somebody pays for them and has a reason to go on paying, and the strategy does something
+for the money that others would rather not do. This is my reading of the 11.7% a year.
 
-| What is exploited | Who pays, and why they accept it | Why it has not been competed away |
+| Where the money comes from | Who loses it, and why they accept that | What the strategy is paid for |
 |---|---|---|
-| **Cash and carry** collects the price of leverage. | Traders with leveraged long positions, who pay funding every few hours. For them it is what leverage costs, without a loan or an expiry date. | It mostly has. Staying long Bitcoin cost 31% a year in 2021 and 3% in 2026, which is less than Treasury bills paid. |
-| **Time-series trend** follows moves that take weeks to run their course. | Small investors who buy while prices are falling, leveraged longs who are sold out by force, and holders who take a profit early. A fallen price looks cheap, a gain feels safer once it is taken, and a liquidation is not a choice. | It takes patience. The longest drawdown of the rule lasted 217 days. |
-| **Boosted trees** follow buying that is spread over weeks. | Market makers who sell into it. They earn the spread, want to be flat again soon and have no view on next week, when the buying usually goes on. On the short side, buyers who still pay high funding after the buying has dried up. | The profit sits in small contracts. With 50 million dollars instead of one, the Sharpe ratio of the trees falls from 0.85 to 0.36, and a short position in a small coin can end in a squeeze. |
-| **Queue imbalance** sees a price change a few seconds early. | Resting orders on the thin side of the book, filled just before the price moves against them. Market makers expect this, and on average the spread and a lower fee pay for it. | The move is smaller than the taker fee, so nobody can trade it away. |
+| **Boosted trees**, 6.0 of the 11.7 points. They follow buying that is spread over weeks. | Market makers who sell into it. They earn the spread, want to be flat again soon and have no view on next week, when the buying usually goes on. On the short side, buyers who still pay high funding after the buying has dried up. | Holding small, volatile coins for a week. Large funds cannot: with 50 million dollars instead of one, the Sharpe ratio of the trees falls from 0.85 to 0.36. |
+| **Time-series trend**, 5.3 points. It follows moves that take weeks to run their course. | Small investors who buy while prices are falling, leveraged longs who are sold out by force, and holders who take a profit early. A fallen price looks cheap, a gain feels safer once it is taken, and a liquidation is not a choice. | Patience. It once went 217 days without a new high. It earns when others have to get out: the five worst weeks of the market brought 33 of its 74 points since July 2021. |
+| **Cash and carry**, 0.4 points. It collects the price of leverage. | Traders with leveraged long positions, who pay funding every few hours instead of taking a loan. | Taking the other side, with the risk of margin calls. Little of it is left: staying long Bitcoin cost 31% a year in 2021 and 3% in 2026, less than Treasury bills paid. |
+| **Queue imbalance**, in the order-flow study. It sees a price change a few seconds early. | Resting orders on the thin side of the book, filled just before the price moves against them. Market makers expect this, and on average the spread and a lower fee pay for it. | Nothing on its own. The move is smaller than the taker fee, which is also why nobody trades it away. |
 
-Binance does not publish accounts, so this is an inference and not a measurement. The closest measurement comes from
-Hyperliquid, an exchange on a public blockchain. From March 2025 to June 2026 the people who traded there by hand lost
-1.1 billion dollars on the ten most traded contracts, two thirds of it in fees and a fifth in forced liquidations, while
-market makers gained 0.2 billion ([Jia et al. 2026](https://doi.org/10.4230/LIPIcs.AFT.2026.36)).
+Binance does not publish accounts, so this is an inference and not a measurement. I checked five things that should
+follow from it. Four hold in the data, and one does not ([details](docs/factors.md#who-is-on-the-other-side)). The
+closest measurement by others comes from Hyperliquid, an exchange on a public blockchain. From March 2025 to June 2026
+the people who traded there by hand lost 1.1 billion dollars on the ten most traded contracts, two thirds of it in fees
+and a fifth in forced liquidations, while market makers gained 0.2 billion ([Jia et al.
+2026](https://doi.org/10.4230/LIPIcs.AFT.2026.36)).
 
-I expect the trend, the buying and the queue to stay for a while. Small traders come to these contracts for the
-leverage, and most of the contracts are too small for a large fund. The carry trade shows how it can end: the payment
-fell to what Treasury bills pay, most likely because more capital now takes the other side. The factor study has [the
-numbers and the sources](docs/factors.md#who-is-on-the-other-side).
+I expect the first two to stay for a while. Small traders come to these contracts for the leverage, and most of the
+contracts are too small for a large fund. The carry trade shows how it can end: the payment fell to what Treasury bills
+pay, most likely because more capital now takes the other side.
 
 ## How much to trust the blend
 

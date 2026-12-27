@@ -310,14 +310,16 @@ def premium_rows(r: FactorResults) -> tuple[list[str], list[list[str]]]:
     return ["t-statistic of the premium", *SPLITS, "both"], rows
 
 
-def crash_rows(
-    r: FactorResults, count: int = 8, days: int = 7
-) -> tuple[list[str], list[list[str]]]:
-    """The worst weeks of the market since the blend began, and what the strategies did in them."""
-    shown = ("benchmark/market", "blend/boosted", "model/boosted", "trend/horizons")
+CRASHES = ("benchmark/market", "blend/boosted", "model/boosted", "trend/horizons")
+
+
+def worst_weeks(
+    r: FactorResults, count: int, days: int = 7
+) -> tuple[np.ndarray, dict[str, np.ndarray], list[int]]:
+    """Days and results since the blend began, and the first days of the worst weeks."""
     first = r.net("dev", "blend/boosted")[0][0]
     series = {}
-    for name in shown:
+    for name in CRASHES:
         (d0, x0), (d1, x1) = (r.net(s, name) for s in SPLITS)
         dates = np.concatenate([d0, d1])
         series[name] = np.concatenate([x0, x1])[dates >= first]
@@ -328,7 +330,16 @@ def crash_rows(
         k = int(np.argmin(np.where(free, fall, np.inf)))
         weeks.append(k)
         free[max(k - days + 1, 0) : k + days] = False
-    header = [f"worst {days} days of the market", "market", *(SHORT[n].lower() for n in shown[1:])]
+    return dates, series, weeks
+
+
+def crash_rows(
+    r: FactorResults, count: int = 8, days: int = 7
+) -> tuple[list[str], list[list[str]]]:
+    """What the strategies did in the worst weeks of the market."""
+    dates, series, weeks = worst_weeks(r, count, days)
+    header = [f"worst {days} days of the market", "market"]
+    header += [SHORT[n].lower() for n in CRASHES[1:]]
     rows = []
     for k in weeks:
         a, b = (dates[i].astype(object) for i in (k, k + days - 1))
@@ -337,7 +348,7 @@ def crash_rows(
             if a.year == b.year
             else f"{a:%-d %b %Y} to {b:%-d %b %Y}"
         )
-        rows.append([label, *(_percent(series[n][k : k + days].sum()) for n in shown)])
+        rows.append([label, *(_percent(series[n][k : k + days].sum()) for n in CRASHES)])
     return header, rows
 
 

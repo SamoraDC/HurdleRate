@@ -13,7 +13,7 @@ import pytest
 
 from orpflow import stats
 from orpflow.config import ROOT
-from orpflow.factors import performance_report
+from orpflow.factors import attribution, performance_report
 from orpflow.factors import report as factors
 from orpflow.factors.confidence import bills
 from orpflow.performance import figures
@@ -129,30 +129,6 @@ def test_the_factor_note_quotes_its_results(results):
     assert "It is as high in the holdout as in development" in note and ic[1] >= ic[0]
 
 
-def test_what_is_said_about_the_other_side(results):
-    e, page, note = results.evidence, text("README.md"), text("docs/factors.md")
-    paid = e.attribution["funding"]
-    first, last = (100 * paid[y]["coin"] for y in ("2021", "2026"))
-    assert (
-        f"Bitcoin cost {first:.0f}% a year in 2021 and {last:.0f}% in 2026, which is less" in page
-    )
-    assert (
-        f"In 2021 it was {first:.0f}% a year on Bitcoin while Treasury bills paid nothing" in note
-    )
-    days = np.arange(np.datetime64("2026-01-01"), np.datetime64(e.attribution["last"]) + 1)
-    assert last < 100 * bills(results.factors, days).mean() * stats.DAYS_PER_YEAR
-    again = [e.attribution[s]["buying_goes_on"] for s in factors.SPLITS]
-    assert f"correlation of {again[0]:.2f} in development and {again[1]:.2f} in the" in note
-    waits = [performance_report.risk_figures(e, s, "trend/horizons") for s in factors.SPLITS]
-    assert (
-        f"longest drawdown of the rule lasted {max(w['longest_wait'] for w in waits):.0f}" in page
-    )
-    small = stats.sharpe(results.factors.excess("holdout", TREES))
-    large = results.factors.holdout["variants"][TREES]["50 million dollars"]["sharpe"]
-    assert f"falls from {small:.2f} to {large:.2f}" in page
-    assert f"falls from {small:.2f} with one million dollars to {large:.2f} with fifty" in note
-
-
 def test_the_factor_note_explains_mean_reversion_correctly(results):
     note = text("docs/factors.md")
     week, day = (
@@ -165,3 +141,48 @@ def test_the_factor_note_explains_mean_reversion_correctly(results):
     assert f"earned {dev:.0f}% a year before costs in development and {holdout:.0f}% in" in note
     costs = sorted(100 * (y["fees"] + y["spread"] + y["impact"]) for y in day)
     assert f"costs take {costs[0]:.0f}% to {costs[1]:.0f}% of the capital a year" in note
+
+
+def test_what_is_said_about_the_other_side(results):
+    e, page, note = results.evidence, text("README.md"), text("docs/factors.md")
+    parts = e.attribution["holdout"]["parts"]
+    trees, trend, carry = (100 * parts[n]["net"] for n in attribution.PARTS)
+    whole = 100 * parts[BLEND]["net"]
+    assert trees + trend + carry == pytest.approx(whole, abs=0.02)
+    assert f"Boosted trees, {trees:.1f} of the {whole:.1f} points" in page
+    assert f"Time-series trend, {trend:.1f} points" in page
+    assert f"Cash and carry, {carry:.1f} points" in page
+    small = stats.sharpe(results.factors.excess("holdout", TREES))
+    large = results.factors.holdout["variants"][TREES]["50 million dollars"]["sharpe"]
+    assert f"falls from {small:.2f} to {large:.2f}" in page
+    assert f"falls from {small:.2f} with one million dollars to {large:.2f} with fifty" in note
+
+
+def test_what_leverage_is_said_to_cost(results):
+    e, page, note = results.evidence, text("README.md"), text("docs/factors.md")
+    paid = e.attribution["funding"]
+    first, last = (100 * paid[y]["coin"] for y in ("2021", "2026"))
+    cost = f"{first:.0f}% a year in 2021"
+    assert f"staying long Bitcoin cost {cost} and {last:.0f}% in 2026, less than" in page
+    assert f"In 2021 it was {first:.0f}% a year on Bitcoin while Treasury bills paid" in note
+    assert f"Funding on Bitcoin fell from {cost} to about the yield of Treasury bills" in note
+    days = np.arange(np.datetime64("2026-01-01"), np.datetime64(e.attribution["last"]) + 1)
+    assert last < 100 * bills(results.factors, days).mean() * stats.DAYS_PER_YEAR
+
+
+def test_what_the_explanation_predicts(results):
+    e, page, note = results.evidence, text("README.md"), text("docs/factors.md")
+    again = [e.attribution[s]["buying_goes_on"] for s in factors.SPLITS]
+    assert f"is {again[0]:.2f} in development and {again[1]:.2f} in the holdout" in note
+    waits = [performance_report.risk_figures(e, s, "trend/horizons") for s in factors.SPLITS]
+    longest = f"went {max(w['longest_wait'] for w in waits):.0f} days without a new high"
+    assert longest in page and longest in note
+    _, series, weeks = factors.worst_weeks(results.factors, 8)
+    trend = 100 * series["trend/horizons"]
+    each = [trend[k : k + 7].sum() for k in weeks]
+    share = f"brought {sum(each[:5]):.0f} of"
+    assert f"{share} its {trend.sum():.0f} points since July 2021" in page
+    assert f"{share} the {trend.sum():.0f} points that it has made since July 2021" in note
+    assert f"In the next three it lost {-sum(each[5:]):.0f}." in note
+    avoided = yearly(results.factors.net("holdout", "factor/low_max")[1])
+    assert f"It lost {-avoided:.0f}% a year in the holdout" in note
