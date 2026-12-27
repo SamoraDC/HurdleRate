@@ -107,12 +107,9 @@ pub struct Counters {
     pub decisions: u64,
     pub orders: u64,
     pub cancels: u64,
-    /// Orders refused by risk, in the order of [`REJECT_NAMES`].
-    pub rejects: [u64; REJECT_NAMES.len()],
+    /// Orders refused by risk, in the order of [`Reject::ALL`].
+    pub rejects: [u64; Reject::ALL.len()],
 }
-
-pub const REJECT_NAMES: [&str; 6] =
-    ["killed", "stale_quote", "order_size", "position", "price_band", "rate_limit"];
 
 /// Point-in-time view of the engine for monitoring.
 #[derive(Clone, Debug, Serialize)]
@@ -281,10 +278,11 @@ impl Engine {
 
         let stale = ts - quote_ts > self.risk.limits().max_quote_age_ms;
         let session = self.session_at(ts);
+        let trading = session == Session::Open && !self.paused && self.risk.killed().is_none();
         let targets = match session {
             Session::Closed => Targets::default(),
             _ if stale => Targets::default(),
-            Session::Open if !self.paused && self.risk.killed().is_none() => match forecast {
+            _ if trading => match forecast {
                 Some(forecast_bps) => {
                     let position = self.ledger.position();
                     let open = self.orders.exposure(position);
@@ -295,7 +293,6 @@ impl Engine {
             },
             _ => self.flatten(&quote),
         };
-        let trading = session == Session::Open && !self.paused && self.risk.killed().is_none();
         if (stale || !trading || forecast.is_none())
             && let Some(tca) = &mut self.tca
         {
@@ -448,5 +445,3 @@ impl Engine {
         }
     }
 }
-
-const _: () = assert!(Reject::RateLimit as usize == REJECT_NAMES.len() - 1);

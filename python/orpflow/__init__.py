@@ -1,1 +1,1 @@
-"""ORPFlow: order-flow research platform for crypto perpetuals."""
+"""HurdleRate: order-flow and factor research on crypto perpetual futures."""

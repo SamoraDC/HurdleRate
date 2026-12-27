@@ -1,4 +1,4 @@
-"""The search repeated, the machine without hindsight, and the attempts to break the result."""
+"""The search repeated, the walk-forward allocation, and the robustness tests."""
 
 from dataclasses import replace
 from itertools import combinations
@@ -14,6 +14,7 @@ from orpflow.factors import (
     confidence,
     evidence,
     evidence_report,
+    performance_report,
     report,
     trials,
 )
@@ -58,7 +59,7 @@ def test_the_table_of_trials_survives_a_round_trip(tmp_path, monkeypatch):
     assert families["a"]["b, held 7"] == pytest.approx(x.astype(float) / 1e4, nan_ok=True)
 
 
-def test_the_machine_knows_only_the_past():
+def test_the_allocation_has_no_look_ahead():
     rng = np.random.default_rng(0)
     days = np.datetime64("2020-01-01") + np.arange(1200)
     net, bills = rng.normal(3e-4, 0.01, (1200, 4)), np.full(1200, 1e-4)
@@ -88,7 +89,7 @@ def test_idle_money_earns_the_bills_and_moving_it_costs():
     assert (shares == 0).all() and out[first:] == pytest.approx(bills[first:])
 
 
-def test_what_goes_beyond_the_capital_can_be_charged():
+def test_leverage_can_be_charged_the_bill_rate():
     days = np.datetime64("2020-01-01") + np.arange(800)
     net, bills = np.full((800, 1), 1e-3), np.full(800, 1e-4)
     free, _ = allocate.follow(net, bills, days, lambda past: np.array([2.0]))
@@ -146,7 +147,7 @@ def test_every_path_covers_the_history_once_with_forecasts_from_other_fits():
 
 @pytest.fixture
 def made_up(monkeypatch):
-    """Two years of development and one of holdout. Only buying pressure earns anything."""
+    """Two years of development and one of holdout. Only taker imbalance earns anything."""
     rng = np.random.default_rng(0)
     days = np.datetime64("2022-07-01") + np.arange(1096)
     monkeypatch.setattr(confidence, "LATEST_START", days[30])
@@ -156,6 +157,15 @@ def made_up(monkeypatch):
         families[family] = {**families.get(family, {}), **table}
     for x in families["flow"].values():
         x += 0.0016
+    changes = (*evidence_report.HOURS, *evidence_report.WEIGHTS, *evidence_report.OTHERS)
+    blend = trials.REGISTERED["blend/boosted"][1]
+    for family, names in (
+        ("blend", [f"{blend}, {c}" for c in changes]),
+        ("learned", [*changes, *evidence_report.WITHOUT]),
+    ):
+        families[family] |= {
+            n: rng.normal(0, 0.008, 1096) for n in names if n not in families[family]
+        }
     monkeypatch.setattr(trials, "read", lambda: (days, families))
     monkeypatch.setitem(allocate.RULES, "history_days", 200)
 
@@ -196,10 +206,31 @@ def made_up(monkeypatch):
         "facts": {"by_year": {"2023": [100, 20], "2024": [100, 10]}},
         "strategies": {n: {"dev": cell, "holdout": cell} for n in bias.TESTED},
     }
-    return evidence_report.Evidence(results, checks, dict.fromkeys(bias.MISTAKES, found))
+    part = {
+        "rank_ic": rng.normal(0.03, 0.1, 300).tolist(),
+        "fifths": [-0.01, 0.0, 0.0, 0.0, 0.01],
+        "sides": {"model/boosted": [0.1, 0.1]},
+        "parts": {
+            n: {"price": 0.1, "funding": 0.01, "costs": -0.02, "net": 0.09}
+            for n in ("model/boosted", "blend/boosted")
+        },
+        "blend": {
+            "contracts": 200,
+            "with_profit": 0.5,
+            "best_contracts": 0.5,
+            "worst_contracts": -0.3,
+            "best_days": 0.3,
+            "largest_position": 0.1,
+        },
+    }
+    mistakes = dict.fromkeys(bias.MISTAKES, found)
+    paid = {"coin": 0.1, "median": 0.1, "longs_pay": 0.7}
+    origin = {"dev": part, "holdout": part, "last": "2024-11-30"}
+    origin["funding"] = {"2023": paid, "2024": paid}
+    return evidence_report.Evidence(results, checks, mistakes, origin)
 
 
-def test_only_what_earns_something_is_believed(made_up):
+def test_only_a_strategy_with_an_edge_passes(made_up):
     v = made_up.verdicts
     good = v.pop("factor/taker_flow")
     assert good.p_dev < 0.01 and good.p_whole < 0.01 and good.deflated > 0.95
@@ -210,16 +241,25 @@ def test_only_what_earns_something_is_believed(made_up):
     # Two samples that agree say more than each of them.
     x = replace(good, p_dev=0.1, p_holdout=0.05)
     assert confidence.named_in_advance(x) == pytest.approx(0.005 * (1 - np.log(0.005)))
-    # The machine finds it without being told.
+    # The allocation finds it without being told.
     names = allocate.by_family(trials.read()[1])[0]
     shares = made_up.machines[evidence_report.LARGEST][1]
     assert shares[-1].argmax() == names.index("flow")
 
 
-@pytest.mark.parametrize("rows", evidence_report.ROWS.values(), ids=evidence_report.ROWS)
+TABLES = evidence_report.ROWS | performance_report.ROWS
+
+
+@pytest.mark.parametrize("rows", TABLES.values(), ids=TABLES)
 def test_tables_are_rectangular(rows, made_up):
     header, body = rows(made_up)
     assert body and all(len(row) == len(header) for row in body)
+
+
+def test_a_year_that_is_not_over_says_so(made_up):
+    header, body = performance_report.funding_rows(made_up)
+    assert header[1:] == ["2023", "2024, to November"]
+    assert body[0][1:] == ["+10.0%", "+10.0%"] and body[-1][1:] == ["70%", "70%"]
 
 
 def test_a_contract_that_ended_is_known_as_gone_and_its_end_can_be_made_worse():

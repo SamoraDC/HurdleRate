@@ -36,6 +36,29 @@ pub enum Reject {
     RateLimit,
 }
 
+impl Reject {
+    /// In the order of declaration, which is the order of the counters.
+    pub const ALL: [Self; 6] = [
+        Self::Killed,
+        Self::StaleQuote,
+        Self::OrderSize,
+        Self::Position,
+        Self::PriceBand,
+        Self::RateLimit,
+    ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Killed => "killed",
+            Self::StaleQuote => "stale_quote",
+            Self::OrderSize => "order_size",
+            Self::Position => "position",
+            Self::PriceBand => "price_band",
+            Self::RateLimit => "rate_limit",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum KillReason {

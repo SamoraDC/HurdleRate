@@ -1,4 +1,4 @@
-//! ORPFlow trading core.
+//! The trading engine of HurdleRate.
 //!
 //! Everything that decides, prices, fills or accounts for a trade lives here, and nothing
 //! here reads a clock, a socket or a file. The backtester and the live service both drive

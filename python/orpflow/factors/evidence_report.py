@@ -1,7 +1,7 @@
-"""Tables about how far the results of the factor study can be trusted, and what they are worth.
+"""Tables about how far the results of the factor study can be trusted.
 
-Made from four published files: the results of the two splits, the daily returns of all trials,
-and the attempts to break the result.
+Made from published files: the results of the two splits, the daily returns of all trials, the
+robustness tests, the bias test and the attribution.
 """
 
 from __future__ import annotations
@@ -24,11 +24,31 @@ from orpflow.factors.confidence import (
     search,
     whole,
 )
-from orpflow.factors.report import RESULTS, SPLITS, YEAR, FactorResults, _interval, _percent
-from orpflow.performance import figures, next_year
+from orpflow.factors.report import (
+    RESULTS,
+    SHORT,
+    SPLITS,
+    FactorResults,
+    _interval,
+    _percent,
+)
+from orpflow.performance import figures
+from orpflow.snooping import stepdown
 
 FILE = RESULTS / "factors_evidence.json"
 BIAS = RESULTS / "factors_bias.json"
+ATTRIBUTION = RESULTS / "factors_attribution.json"
+HOURS = ("traded at 00:00", "traded at 04:00", "traded at 12:00")
+WEIGHTS = ("dollar neutral only", "same size for every coin")
+OTHERS = ("held 3", "held 14", "50 contracts")
+WITHOUT = {  # groups of inputs of the boosted trees
+    "registered": "as registered",
+    "without flow": "without taker imbalance",
+    "without funding": "without funding",
+    "without price": "without prices",
+    "price only": "prices only",
+    "with fundamentals": "with fundamentals added",
+}
 JUDGED = (
     "blend/boosted",
     "blend/200 contracts",
@@ -39,26 +59,12 @@ JUDGED = (
     "fundamental/composite",
     "factor/momentum",
 )
-SHORT = {
-    "blend/boosted": "Blend",
-    "blend/200 contracts": "Blend, 200 contracts \u2020",
-    "model/boosted": "Learned model",
-    "model/walk_forward": "Linear model",
-    "model/composite": "Plain average",
-    "factor/taker_flow": "Buying pressure",
-    "trend/horizons": "Trends",
-    "fundamental/composite": "Fundamentals",
-    "factor/momentum": "Momentum",
-    "factor/carry": "Low funding",
-    "carry/ten_coins": "Carry trade",
-    "reversal/week": "Mean reversion",
-}
-LARGEST = "The largest gain within the limits on risk"
-RULES = {  # with the money beyond the capital borrowed or not
-    "Equal parts of every family that has earned something": (allocate.winners, False),
+LARGEST = "Highest past return within the risk limits"
+RULES = {  # the second value: whether leverage is borrowed at the bill rate
+    "Equal weights in every family with a positive past excess return": (allocate.winners, False),
     LARGEST: (allocate.largest_gain, False),
-    "The same, if what goes beyond the capital is borrowed": (allocate.largest_gain, True),
-    "The best single configuration so far": (allocate.best_so_far, False),
+    "The same, paying the bill rate on leverage": (allocate.largest_gain, True),
+    "Best single configuration so far": (allocate.best_so_far, False),
 }
 
 
@@ -69,6 +75,7 @@ class Evidence:
     results: FactorResults
     checks: dict
     bias: dict
+    attribution: dict
 
     @cached_property
     def search(self) -> Search:
@@ -81,6 +88,12 @@ class Evidence:
     @cached_property
     def whole(self) -> Whole:
         return whole(self.search)
+
+    @cached_property
+    def adjusted(self) -> dict[tuple[str, str], float]:
+        """p-value of every trial on all days, corrected for all trials."""
+        p = stepdown(self.search.excess)[1]
+        return dict(zip(self.search.keys, p.tolist(), strict=True))
 
     @cached_property
     def machines(self) -> dict[str, tuple[np.ndarray, np.ndarray]]:
@@ -113,20 +126,21 @@ class Evidence:
 
 
 def load(results: FactorResults | None) -> Evidence | None:
-    if results is None or not all(p.exists() for p in (FILE, BIAS, trials.TABLE)):
+    files = (FILE, BIAS, ATTRIBUTION)
+    if results is None or not all(p.exists() for p in (*files, trials.TABLE)):
         return None
-    return Evidence(results, *(json.loads(p.read_text()) for p in (FILE, BIAS)))
+    return Evidence(results, *(json.loads(p.read_text()) for p in files))
 
 
 def confidence_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
     header = [
         "",
-        "settings tried",
+        "settings",
         "PBO",
-        "picked one loses",
+        "pick trails T-bills",
         "Sharpe, dev",
         "DSR",
-        "DSR, effective",
+        "DSR, effective trials",
         "Sharpe, holdout",
         "p, dev",
         "p, holdout",
@@ -153,22 +167,32 @@ def _chance(p: float) -> str:
     return f"{p:.3f}" if p >= 0.001 else "< 0.001"
 
 
-def trust_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
-    """The short version for the front page."""
-    header = [
-        "",
-        "PBO",
-        "DSR",
-        "chance that the best of all worthless trials looks this good",
-        "holdout, a year on $100,000 (largest fall)",
-    ]
+def neighbor_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
+    """The corrected p-value on all days if one setting had been another."""
+    header = ["p, all days", "as registered", "other hours, other weights", "held 3 days"]
+    header += ["held 14 days", "50 contracts", "median of all variants", "variants below 0.05"]
     rows = []
-    for name in (n for n in JUDGED if n != "model/walk_forward"):
-        v, gain = e.verdicts[name], _gain(e, name, 1e5)
-        later = name == trials.NOTICED_LATER
-        chance = f"{_chance(v.p_dev)} (development)" if later else _chance(v.p_whole)
-        rows.append([SHORT[name], f"{v.dev.overfitting:.2f}", f"{v.deflated:.2f}", chance, gain])
+    for name in ("blend/boosted", "model/boosted"):
+        family, trial = trials.REGISTERED[name]
+        prefix = f"{trial}, " if family == "blend" else ""
+        p = {n: v for (f, n), v in e.adjusted.items() if f == family}
+        near = [p[prefix + change] for change in (*HOURS, *WEIGHTS)]
+        cells = [_chance(p[trial]), f"{min(near):.2f} to {max(near):.2f}"]
+        cells += [f"{p[prefix + change]:.2f}" for change in OTHERS]
+        cells += [f"{np.median(list(p.values())):.2f}"]
+        cells += [f"{sum(v < 0.05 for v in p.values())} of {len(p)}"]
+        rows.append([SHORT[name], *cells])
     return header, rows
+
+
+def input_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
+    """The boosted trees without one group of inputs at a time, from the table of all trials."""
+    rows = []
+    for name, label in WITHOUT.items():
+        x = e.search.excess[:, e.search.keys.index(("learned", name))]
+        parts = (x[e.search.rows(s)] for s in SPLITS)
+        rows.append([label, *(f"{stats.sharpe(p[np.isfinite(p)]):.2f}" for p in parts)])
+    return ["Sharpe ratio of the boosted trees", *SPLITS], rows
 
 
 def search_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
@@ -182,166 +206,39 @@ def search_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
     others = [w.others[split] for split in ("dev", "all")]
     return ["the whole search", ""], [
         ["Configurations", str(w.trials)],
-        ["By chance as good as this many independent ones", f"{w.independent:.0f}"],
+        ["Effective number of independent trials", f"{w.independent:.0f}"],
         [f"PBO, {since} to June 2024, {dev} days", f"{w.dev.overfitting:.2f}"],
         [f"PBO, {since} to November 2026, {every} days", f"{w.whole.overfitting:.2f}"],
         [
-            f"The two if they begin up to {LATER_STARTS} months later",
+            f"Range of the two if the sample begins up to {LATER_STARTS} months later",
             f"{between('dev')}; {between('all')}",
         ],
         [
-            "The two without the blends and learned models",
+            "The two without blends and boosted trees",
             "; ".join(f"{o.overfitting:.2f}" for o in others),
         ],
-        ["The best of one half of all days loses on the other half", f"{w.whole.loss:.2f}"],
-        ["The same without the blends and learned models", f"{others[1].loss:.2f}"],
         [
-            "Its Sharpe ratio where it was picked, and on the other half",
+            "Share of cases in which the best of one half trails T-bills on the other",
+            f"{w.whole.loss:.2f}",
+        ],
+        ["The same without blends and boosted trees", f"{others[1].loss:.2f}"],
+        [
+            "Median Sharpe ratio of the pick, in and out of sample",
             f"{w.whole.inside:.2f}, {w.whole.outside:.2f}",
         ],
-        ["Rank correlation of Sharpe ratios, development with holdout", f"{w.persistence:.2f}"],
-        ["The same among blends and learned models only", f"{w.among_the_best:.2f}"],
+        ["Rank correlation of Sharpe ratios, development against holdout", f"{w.persistence:.2f}"],
+        ["The same among blends and boosted trees only", f"{w.among_the_best:.2f}"],
         [
-            f"Holdout Sharpe ratio of the {w.about_two[0]} with about 2 in development",
+            f"Mean holdout Sharpe ratio of the {w.about_two[0]} with about 2 in development",
             f"{w.about_two[1]:.2f}",
         ],
     ]
 
 
-def risk_figures(e: Evidence, split: str, name: str) -> dict[str, float]:
-    """The usual figures, and what is left of the return once the market is taken out."""
-    days, net = e.net(split, name)
-    when, market = e.results.net(split, "benchmark/market")
-    paid = bills(e.results, days)
-    x, m = net - paid, market[np.isin(when, days)] - paid
-    slope = float(np.cov(x, m)[0, 1] / m.var(ddof=1))
-    apart = {"beta": slope, "alpha": float((x - slope * m).mean() * YEAR)}
-    return figures(net, paid, days) | apart | {"market": float(np.corrcoef(x, m)[0, 1])}
-
-
-FIGURES = {
-    "Net return, a year": ("return", "%"),
-    "Volatility, a year": ("volatility", "1%"),
-    "Sharpe ratio, above bills": ("sharpe", ""),
-    "Sortino ratio, above bills": ("sortino", ""),
-    "Calmar ratio": ("calmar", ""),
-    "Largest fall": ("max_drawdown", "-%"),
-    "Longest time below a high, days": ("longest_wait", "d"),
-    "Worst month": ("worst_month", "%"),
-    "Best month": ("best_month", "%"),
-    "Months with a gain": ("months_up", "0%"),
-    "One day in twenty loses more than": ("var_95", "2%"),
-    "and then on average": ("cvar_95", "2%"),
-    "Gains for each dollar lost": ("profit_factor", ""),
-    "Correlation with the market": ("market", ""),
-    "Above bills and not explained by the market, a year": ("alpha", "%"),
-    "Skewness": ("skew", ""),
-    "Kurtosis (3 is normal)": ("kurtosis", "1"),
-}
-
-
-def _cell(x: float, how: str) -> str:
-    match how:
-        case "%":
-            return _percent(x)
-        case "-%":
-            return _percent(-x)
-        case "0%":
-            return f"{100 * x:.0f}%"
-        case "1%":
-            return f"{100 * x:.1f}%"
-        case "2%":
-            return f"{100 * x:.2f}%"
-        case "d":
-            return f"{x:.0f}"
-        case "1":
-            return f"{x:.1f}"
-        case _:
-            return f"{x:.2f}"
-
-
-def figure_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
-    found = {(n, s): risk_figures(e, s, n) for n in JUDGED for s in SPLITS}
-    header = ["dev / holdout", *(SHORT[n] for n in JUDGED)]
-    rows = [
-        [label, *(" / ".join(_cell(found[n, s][key], how) for s in SPLITS) for n in JUDGED)]
-        for label, (key, how) in FIGURES.items()
-    ]
-    return header, rows
-
-
-def _dollars(x: float) -> str:
-    sign = "\u2212" if x < 0 else "+"
-    return f"{sign}${abs(x):,.0f}"
-
-
-def _gain(e: Evidence, name: str, capital: float, times: int = 1) -> str:
-    """Average gain a year in the holdout and the largest fall, in dollars."""
-    days, x = e.account(name, capital, times)
-    use = days >= e.search.border
-    f = figures(x[use], np.zeros(use.sum()), days[use])
-    return f"{_dollars(capital * f['return'])} ({_dollars(-capital * f['max_drawdown'])})"
-
-
-def account_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
-    """Average gain a year in the holdout, and the largest fall."""
-    capitals = sorted({a["capital"] for a in e.checks["accounts"]})
-    header = ["holdout: gain a year (largest fall)", *(f"${c:,.0f}" for c in capitals)]
-    held = dict.fromkeys((a["strategy"], a["times"]) for a in e.checks["accounts"])
-    rows = []
-    for name, times in sorted(held, key=lambda k: (list(SHORT).index(k[0]), k[1])):
-        cells = [_gain(e, name, c, times) for c in capitals]
-        rows.append([SHORT[name] + (", positions twice as large" if times > 1 else ""), *cells])
-    return header, rows
-
-
-def calendar_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
-    """Gain of the blend in each calendar year, by the size of the account."""
-    capitals = sorted({a["capital"] for a in e.checks["accounts"]})
-    header = ["blend, gain in dollars", *(f"${c:,.0f}" for c in capitals)]
-    found = {c: e.account("blend/boosted", c) for c in capitals}
-    days = found[capitals[0]][0]
-    years = days.astype("datetime64[Y]").astype(int) + 1970
-    rows = []
-    for y in np.unique(years):
-        part = days[years == y]
-        full = (part[0].astype(object).month, part[-1].astype(object).month) == (1, 12)
-        label = (
-            str(y) if full else f"{y}, {part[0].astype(object):%B} to {part[-1].astype(object):%B}"
-        )
-        rows.append([label, *(_dollars(c * found[c][1][years == y].sum()) for c in capitals)])
-    rows.append(["Sum", *(_dollars(c * found[c][1].sum()) for c in capitals)])
-    return header, rows
-
-
-def outlook_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
-    """A year drawn from the holdout, for 100,000 dollars."""
-    capital = 1e5
-    header = [
-        "twelve months, $100,000",
-        "one case in twenty is worse",
-        "middle",
-        "one in twenty is better",
-        "loses money",
-        "largest fall, typical (bad)",
-    ]
-    rows = []
-    for times, label in ((1, "Blend"), (2, "Blend, positions twice as large")):
-        days, x = e.account("blend/boosted", capital, times)
-        use = days >= e.search.border
-        gain = (x[use] - bills(e.results, days[use])).mean() * YEAR
-        for less, what in ((0.0, "as in the holdout"), (gain / 2, "half of the gain above bills")):
-            y = next_year(x[use], less)
-            cells = [_dollars(capital * y[k]) for k in ("low", "middle", "high")]
-            falls = f"{_dollars(-capital * y['fall'])} ({_dollars(-capital * y['bad_fall'])})"
-            rows.append([f"{label}, {what}", *cells, f"{100 * y['loses']:.0f}%", falls])
-    return header, rows
-
-
 def machine_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
     """What a machine without hindsight would have made of the same search."""
     days, paid = e.search.days, bills(e.results, e.search.days)
-    header = ["", "net, a year", "above bills [95%]", "Sharpe", "largest fall", "Sharpe, holdout"]
+    header = ["", "net a year", "excess [95% CI]", "Sharpe", "max drawdown", "Sharpe, holdout"]
     rows = []
     for label, (net, _) in e.machines.items():
         use = np.isfinite(net)
@@ -356,7 +253,7 @@ def machine_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
 def attempt_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
     """The learned model when there is nothing to learn, and on data it did not see."""
     c = e.checks
-    header = ["learned model, 2021 to 2026", "Sharpe before trading costs", "after all costs"]
+    header = ["boosted trees, 2021 to 2026", "Sharpe before trading costs", "after all costs"]
 
     def spread(found: list[dict]) -> list[str]:
         out = []
@@ -367,19 +264,22 @@ def attempt_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
 
     parts = c["cross_validation"]
     return header, [
-        ["As traded: fitted on the past", *(f"{c['model'][k]:.2f}" for k in ("before", "after"))],
-        [f"{len(parts['paths'])} histories put together from other fits", *spread(parts["paths"])],
-        [f"{len(parts['splits'])} pairs of periods that were left out", *spread(parts["splits"])],
-        [f"{len(c['placebos'])} models fitted on a shuffled target", *spread(c["placebos"])],
+        ["Walk-forward, as traded", *(f"{c['model'][k]:.2f}" for k in ("before", "after"))],
+        [f"Cross-validation: {len(parts['paths'])} full paths", *spread(parts["paths"])],
+        [
+            f"Cross-validation: {len(parts['splits'])} pairs of left-out periods",
+            *spread(parts["splits"]),
+        ],
+        [f"Placebo: {len(c['placebos'])} models on a shuffled target", *spread(c["placebos"])],
     ]
 
 
 def cost_scale_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
-    """Holdout results with dearer trading."""
+    """Holdout results with higher costs."""
     found = e.checks["costs"]
     scales = list(next(iter(found.values())))
     header = ["holdout, net a year (Sharpe ratio)"]
-    header += ["costs as modelled" if k == "1" else f"{k} times as high" for k in scales]
+    header += ["costs as modeled" if k == "1" else f"{k}x" for k in scales]
     rows = [
         [SHORT[n], *(f"{_percent(r[k]['net'])} ({r[k]['sharpe']:.2f})" for k in scales)]
         for n, r in found.items()
@@ -394,7 +294,7 @@ def fact_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
     header = ["on the first day of", *years]
     return header, [
         ["contracts in the universe", *(str(n) for n, _ in years.values())],
-        ["of them gone by November 2026", *(str(g) for _, g in years.values())],
+        ["delisted by November 2026", *(str(g) for _, g in years.values())],
     ]
 
 
@@ -402,16 +302,16 @@ def bias_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
     """Net return a year in both periods, as published and with one mistake at a time."""
     labels = {
         "published": "as published",
-        "only contracts that still trade": "only survivors",
-        "only the most traded of today": "today's most traded",
-        "shares and commodities as well": "shares and commodities as well",
-        "only contracts older than 180 days": "a rule: older than 180 days",
+        "only contracts that still trade": "survivors only",
+        "only the most traded of today": "most traded in Nov 2026",
+        "shares and commodities as well": "with shares and commodities",
+        "only contracts older than 180 days": "listed for 180 days",
     }
 
     def cell(found: dict, key: str) -> str:
         return " / ".join(_percent(found[s][key]) for s in SPLITS)
 
-    header = ["net a year, dev / holdout", *labels.values(), "10% lost on every contract that ends"]
+    header = ["net a year, dev / holdout", *labels.values(), "10% lost at each delisting"]
     rows = []
     for name in e.bias["published"]["strategies"]:
         found = [e.bias[k]["strategies"].get(name) for k in labels]
@@ -424,7 +324,7 @@ def delay_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
     found = e.checks["delays"]
     delays = list(next(iter(found.values())))
     header = [
-        "Sharpe ratio, traded later by",
+        "Sharpe ratio, by delay",
         *("on time" if d == "0" else f"{d} days" for d in delays),
     ]
     header = [h.replace("1 days", "1 day") if h == "1 days" else h for h in header]
@@ -433,18 +333,15 @@ def delay_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
 
 
 ROWS = {
-    "factor_trust": trust_rows,
     "factor_confidence": confidence_rows,
+    "factor_inputs": input_rows,
+    "factor_neighbors": neighbor_rows,
     "factor_search": search_rows,
-    "factor_figures": figure_rows,
     "factor_machines": machine_rows,
     "factor_attempts": attempt_rows,
     "factor_delays": delay_rows,
     "factor_cost_scales": cost_scale_rows,
     "factor_facts": fact_rows,
     "factor_bias": bias_rows,
-    "factor_accounts": account_rows,
-    "factor_calendar": calendar_rows,
-    "factor_outlook": outlook_rows,
 }
 assert set(SHORT) == set(trials.REGISTERED)

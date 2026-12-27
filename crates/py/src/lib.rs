@@ -3,8 +3,9 @@
 
 use numpy::{IntoPyArray, PyArrayMethods, PyReadonlyArray1};
 use orpflow_core::backtest::{self, Quotes, Trades};
-use orpflow_core::engine::{EngineConfig, REJECT_NAMES};
+use orpflow_core::engine::EngineConfig;
 use orpflow_core::features::{FEATURE_NAMES, N_FEATURES};
+use orpflow_core::risk::Reject;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
@@ -109,8 +110,8 @@ fn run_backtest<'py>(
     counters.set_item("decisions", r.counters.decisions)?;
     counters.set_item("orders", r.counters.orders)?;
     counters.set_item("cancels", r.counters.cancels)?;
-    for (name, n) in REJECT_NAMES.iter().zip(r.counters.rejects) {
-        counters.set_item(format!("reject_{name}"), n)?;
+    for (why, n) in Reject::ALL.iter().zip(r.counters.rejects) {
+        counters.set_item(format!("reject_{}", why.name()), n)?;
     }
 
     let out = PyDict::new(py);

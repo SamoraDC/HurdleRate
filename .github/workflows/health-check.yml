@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
-      SERVICE_URL: ${{ secrets.RENDER_SERVICE_URL || 'https://orp-flow-trading.onrender.com' }}
+      SERVICE_URL: ${{ secrets.RENDER_SERVICE_URL }}
     steps:
       # Three probes, 30 seconds apart, before the service is called unhealthy.
       - name: Probe /health (up to three attempts)
@@ -50,7 +50,7 @@ jobs:
             echo "Telegram is not configured; no alert sent"
             exit 0
           fi
-          text="ORPFlow is not measuring: /health failed three probes. Details in the workflow log and at $SERVICE_URL/health"
+          text="HurdleRate is not measuring: /health failed three probes. Details in the workflow log and at $SERVICE_URL/health"
           curl -fsS -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
             --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
             --data-urlencode "text=${text}" \

@@ -22,7 +22,7 @@ _spec = importlib.util.spec_from_file_location("generate", GENERATE)
 gen = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(gen)
 
-HEAD = "# ORPFlow\n\nIntro text that must survive.\n\n"
+HEAD = "# HurdleRate\n\nIntro text that must survive.\n\n"
 TAIL = "\n## Deploy\n\nDeployment notes that must survive.\n"
 README_TEXT = HEAD + "<!-- METRICS_START -->\nold table\n<!-- METRICS_END -->" + TAIL
 
@@ -117,7 +117,7 @@ def run(base_url: str | None, readme: Path, *args: str) -> subprocess.CompletedP
     if base_url is not None:
         env["RENDER_SERVICE_URL"] = base_url
     return subprocess.run(
-        [sys.executable, str(GENERATE), "--readme", str(readme), *args],
+        [sys.executable, str(GENERATE), "--page", str(readme), *args],
         env=env,
         capture_output=True,
         text=True,

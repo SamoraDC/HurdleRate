@@ -28,8 +28,10 @@ def results(mean_dev=5.0, mean_holdout=5.0, seed=0) -> report.FactorResults:
         explain = {"leanings": {n: [0.2, -0.2] for n in LEANINGS}}
         explain["rise_and_buying"] = [[0.01, 0.0, -0.01]] * 3
         explain["by_size"] = {"1 to 20": 0.1, "21 to 50": 0.0}
+        factors = [n.removeprefix("factor/") for n in STRATEGIES if n.startswith("factor/")]
+        slopes = {n: rng.normal(0, 1, days).tolist() for n in factors}
         out = {"first": first, "bills": bills, "strategies": strategies, "variants": variants}
-        return out | {"explain": explain}
+        return out | {"explain": explain, "slopes": slopes}
 
     dev = split("2021-07-01", 1096, mean_dev)
     return report.FactorResults(dev, split("2024-07-01", 883, mean_holdout))
@@ -64,6 +66,28 @@ def test_the_yield_of_treasury_bills_is_subtracted():
 def test_drawdown_is_the_largest_fall_from_a_peak():
     assert report.drawdown(np.array([0.1, -0.05, -0.1, 0.2, -0.01])) == pytest.approx(0.15)
     assert report.drawdown(np.array([-0.1, -0.1])) == pytest.approx(0.2)
+
+
+def test_the_worst_weeks_are_found_and_do_not_overlap():
+    r = results()
+    market = r.holdout["strategies"]["benchmark/market"]["net_bps"]
+    market[100:107] = [-1000.0] * 7
+    # A week that runs across the border of the two periods.
+    r.dev["strategies"]["benchmark/market"]["net_bps"][-3:] = [-900.0] * 3
+    market[:4] = [-900.0] * 4
+    rows = report.crash_rows(r)[1]
+    assert rows[0][:2] == ["9 Oct to 15 Oct 2024", "-70.0%"]
+    assert rows[1][:2] == ["28 Jun to 4 Jul 2024", "-63.0%"]
+    assert len({row[0] for row in rows}) == 8
+
+
+def test_all_rows_of_the_front_page_cover_the_same_days():
+    r = results()
+    early = r.dev["strategies"]["factor/momentum"]
+    early["first"], early["net_bps"] = "2021-06-01", [1e4] * 30 + early["net_bps"]
+    assert report._common(r, "factor/momentum") == pytest.approx(
+        np.array(early["net_bps"][30:]) / 1e4
+    )
 
 
 @pytest.mark.parametrize("rows", report.ROWS.values(), ids=report.ROWS)

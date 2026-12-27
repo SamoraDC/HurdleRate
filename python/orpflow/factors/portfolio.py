@@ -8,8 +8,11 @@ from orpflow.factors.market import YEAR, Market, rolling
 
 
 def scores(signal: np.ndarray, member: np.ndarray) -> np.ndarray:
-    """Cross-sectional ranks spread evenly over [-1, 1], NaN outside the universe."""
-    x = np.where(member, signal, np.nan)
+    """Cross-sectional ranks spread evenly over [-1, 1], NaN outside the universe.
+
+    An infinite signal counts as unknown.
+    """
+    x = np.where(member & np.isfinite(signal), signal, np.nan)
     n = np.isfinite(x).sum(axis=1, keepdims=True)
     order = np.argsort(x, axis=1, kind="stable")  # NaN sorts last
     rank = np.empty_like(order)

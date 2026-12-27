@@ -81,3 +81,16 @@ def test_a_model_already_evaluated_is_not_replaced_without_again(calls, monkeypa
     assert "--again" in capsys.readouterr().out
     assert cli.main(["freeze", "--again"]) == 0
     assert len(frozen) == 2
+
+
+def test_missing_data_is_one_line_and_not_a_traceback(monkeypatch, capsys):
+    from orpflow.factors import trials
+
+    def not_there():
+        raise FileNotFoundError("perp_daily.parquet is missing: run `orpflow panel` first")
+
+    monkeypatch.setattr(trials, "write", not_there)
+    assert cli.main(["trials"]) == 1
+    assert capsys.readouterr().err == (
+        "orpflow: perp_daily.parquet is missing: run `orpflow panel` first\n"
+    )

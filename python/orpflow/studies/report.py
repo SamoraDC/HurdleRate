@@ -1,7 +1,8 @@
 """Turns the study results into the tables and figures shown in the documentation.
 
-Nothing in the documentation is typed by hand: every number comes from
-``reports/research/*.json`` through this module, between marker comments.
+The tables between marker comments come from ``reports/research/*.json`` through this module and
+are never edited by hand. Numbers quoted in the prose are typed, so read them again whenever a
+result changes.
 """
 
 from __future__ import annotations
@@ -16,13 +17,14 @@ import numpy as np
 
 from orpflow import stats
 from orpflow.config import ROOT, load_toml
-from orpflow.factors import evidence_report, outside_report
+from orpflow.factors import evidence_report, outside_report, performance_report
 from orpflow.factors import report as factor_report
 from orpflow.studies.suite import LATENCY_MS, OTHER_LATENCIES_MS, fees, timed
 
 RESULTS = ROOT / "reports" / "research"
 FIGURES = ROOT / "docs" / "figures"
-DOCUMENTS = (ROOT / "README.md", ROOT / "docs" / "strategies.md")
+NOTES = ("order-flow", "factors", "overfitting", "forward-test")
+DOCUMENTS = (ROOT / "README.md", *(ROOT / "docs" / f"{n}.md" for n in NOTES))
 
 BLUE, ORANGE, AQUA = "#257de0", "#f47230", "#00b894"
 INK, MUTED, GRID, GRAY = "#191919", "#666666", "#e6e6e6", "#b4b4b4"
@@ -92,7 +94,14 @@ def signal_table(r: Results) -> str:
                 f"{np.mean(holdout['horizon'][h]['slope']):.2f}",
             ]
         )
-    header = ["IC", "dev", "holdout", "holdout, by day", "holdout, queue alone", "slope, holdout"]
+    header = [
+        "IC",
+        "dev",
+        "holdout",
+        "holdout, by day",
+        "holdout, queue imbalance alone",
+        "slope, holdout",
+    ]
     return _table(header, rows)
 
 
@@ -116,7 +125,7 @@ def execution_policies() -> dict[str, tuple[str, str]]:
     """Label -> (configuration, saving metric). The first five are drawn."""
     return {
         "Timed by the forecast": (timed(), "saving_bps_base"),
-        "Timed by its opposite": ("exec/reversed_0.0", "saving_bps_base"),
+        "Timed by the inverted forecast": ("exec/reversed_0.0", "saving_bps_base"),
         "Passive, base fees": ("exec/passive", "saving_bps_base"),
         "Passive, top VIP fees": ("exec/passive", "saving_bps_top"),
         "Passive, before fees": ("exec/passive", "saving_bps_none"),
@@ -350,7 +359,8 @@ def _second_study(source: str, rows: Callable) -> Callable[[Results], str]:
 
 
 TABLES |= {n: _second_study("factors", rows) for n, rows in factor_report.ROWS.items()}
-TABLES |= {n: _second_study("evidence", rows) for n, rows in evidence_report.ROWS.items()}
+for part in (evidence_report, performance_report):
+    TABLES |= {n: _second_study("evidence", rows) for n, rows in part.ROWS.items()}
 TABLES |= {n: _second_study("outside", rows) for n, rows in outside_report.ROWS.items()}
 
 
@@ -363,7 +373,8 @@ def fill(text: str, r: Results) -> str:
     return re.sub(r"<!-- RESULT (\w+) -->.*?<!-- /RESULT -->", block, text, flags=re.S)
 
 
-def write() -> None:
+def write() -> list[Path]:
+    """Rebuild every table and figure from the committed results. Returns the files written."""
     import matplotlib
 
     matplotlib.use("svg")
@@ -371,9 +382,11 @@ def write() -> None:
     matplotlib.rcParams.update({"svg.hashsalt": "orpflow", "font.family": "DejaVu Sans"})
     r = load()
     FIGURES.mkdir(parents=True, exist_ok=True)
-    signal_figure(r, FIGURES / "signal.svg")
-    execution_figure(r, FIGURES / "execution.svg")
+    figures = {"signal": signal_figure, "execution": execution_figure}
     if r.factors:
-        factor_report.growth_figure(r.factors, FIGURES / "factors.svg")
+        figures["factors"] = lambda r, path: factor_report.growth_figure(r.factors, path)
+    for name, draw in figures.items():
+        draw(r, FIGURES / f"{name}.svg")
     for path in DOCUMENTS:
         path.write_text(fill(path.read_text(), r))
+    return [*(FIGURES / f"{name}.svg" for name in figures), *DOCUMENTS]

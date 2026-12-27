@@ -49,17 +49,17 @@ def bybit_rows(o: Outside) -> tuple[list[str], list[list[str]]]:
 
     header = [f"{b['first'][:4]} to {b['last'][:4]}", "signal from Binance", "signal from Bybit"]
     rows = [
-        ["Net, a year [95%]", *both(_interval)],
-        ["Sharpe ratio above bills", *(f"{b[k]['sharpe']:.2f}" for k in ("binance", "bybit"))],
-        ["Net, a year, until June 2024", *both(lambda x: _percent(x[~late].mean() * YEAR))],
-        ["Net, a year, since July 2024", *both(lambda x: _percent(x[late].mean() * YEAR))],
+        ["Net a year [95% CI]", *both(_interval)],
+        ["Sharpe ratio", *(f"{b[k]['sharpe']:.2f}" for k in ("binance", "bybit"))],
+        ["Net a year, until June 2024", *both(lambda x: _percent(x[~late].mean() * YEAR))],
+        ["Net a year, since July 2024", *both(lambda x: _percent(x[late].mean() * YEAR))],
     ]
     good = [str(sum(x[year == y].sum() > 0 for y in np.unique(year))) for x in net.values()]
-    rows.append([f"Years with a gain, of {len(np.unique(year))}", *good])
+    rows.append([f"Positive years, of {len(np.unique(year))}", *good])
     less = net["binance"] - net["bybit"]
     rows += [
         ["Confidence that it earns anything", "", _sure(b["earns"])],
-        ["Worth less than the other, a year [95%]", "", _interval(less)],
+        ["Binance minus Bybit, a year [95% CI]", "", _interval(less)],
         ["Confidence that it is worth less", "", _sure(b["worth_less"])],
         ["Correlation of the two signals, by day", "", f"{b['signals_alike']:.3f}"],
         ["Correlation of the daily results", "", f"{b['results_alike']:.3f}"],

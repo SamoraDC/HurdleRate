@@ -268,12 +268,12 @@ async fn the_daily_report_survives_a_renamed_strategy() {
     play(&exchange, WARM..WARM + 10, |_, f| Some(f)).await;
     let one = r#"{"book":"ETHUSDT/passive"}"#;
     assert_eq!(http(service.addr, "POST", "/kill", TOKEN, one).await.0, 200);
-    let readme = dir.join("README.md");
-    std::fs::write(&readme, "<!-- METRICS_START -->\n<!-- METRICS_END -->\n").unwrap();
+    let page = dir.join("page.md");
+    std::fs::write(&page, "<!-- METRICS_START -->\n<!-- METRICS_END -->\n").unwrap();
     let report = tokio::process::Command::new("python3")
         .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../reports/generate.py"))
-        .arg("--readme")
-        .arg(&readme)
+        .arg("--page")
+        .arg(&page)
         .env("RENDER_SERVICE_URL", format!("http://{}", service.addr))
         .env("no_proxy", "127.0.0.1")
         .output()
@@ -281,7 +281,7 @@ async fn the_daily_report_survives_a_renamed_strategy() {
         .unwrap();
     service.stop().await.unwrap();
     assert!(report.status.success(), "{}", String::from_utf8_lossy(&report.stderr));
-    let text = std::fs::read_to_string(&readme).unwrap();
+    let text = std::fs::read_to_string(&page).unwrap();
     assert!(text.contains("BTCUSDT/renamed") && !text.contains("BTCUSDT/timed"), "{text}");
     assert!(text.contains("ETHUSDT/passive (stopped: manual)"), "{text}");
 }

@@ -1,4 +1,4 @@
-"""What a forecast likes, and where the result of a book comes from."""
+"""Which inputs the forecast leans on, and where its result comes from by size of contract."""
 
 from __future__ import annotations
 

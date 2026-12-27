@@ -1,6 +1,6 @@
-# Common tasks for ORPFlow. Run from the repository root. `make help` lists the targets.
+# Common tasks. Run from the repository root. `make help` lists the targets.
 
-PYTHON ?= python3.12
+PYTHON ?= python3
 VENV   ?= .venv
 PY     := $(VENV)/bin/python
 ABS_VENV := $(abspath $(VENV))

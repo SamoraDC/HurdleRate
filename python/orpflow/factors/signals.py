@@ -1,7 +1,7 @@
 """The registered signals. Higher always means "expected to earn more".
 
 Definitions and signs were taken from published work whose data end before the holdout, and fixed
-before any of them was run here. The references are in ``docs/strategies.md``.
+before any of them was run here. The references are in ``docs/factors.md``.
 """
 
 from __future__ import annotations
@@ -87,7 +87,7 @@ def taker_flow(m: Market) -> np.ndarray:
     with np.errstate(divide="ignore", invalid="ignore"):
         week = np.log(rolling(m.taker_buy, WEEK, "sum") / rolling(sell, WEEK, "sum"))
         daily = np.log(m.taker_buy / sell)
-    return week / rolling(np.where(np.isfinite(daily), daily, np.nan), MONTH, "std")
+        return week / rolling(np.where(np.isfinite(daily), daily, np.nan), MONTH, "std")
 
 
 def quiet_reversal(m: Market, member: np.ndarray) -> np.ndarray:

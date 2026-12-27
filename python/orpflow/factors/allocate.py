@@ -1,4 +1,4 @@
-"""A machine that decides each month what to hold, from past results alone.
+"""Walk-forward allocation across strategy families, decided each month from past results alone.
 
 Its choices are the families of :mod:`orpflow.factors.trials`. Of a family it holds every
 configuration in equal parts, so that no setting is picked, and nobody tells it which family is
@@ -91,7 +91,7 @@ def largest_gain(past: np.ndarray) -> np.ndarray:
 def follow(
     net: np.ndarray, bills: np.ndarray, days: np.ndarray, rule: Rule, borrow: bool = False
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Daily net returns of the machine and [day, column] shares, NaN before its first choice.
+    """Daily net returns of the allocation and [day, column] shares, NaN before its first choice.
 
     ``net`` has one column for each thing it can hold, NaN before that exists. Money that is not
     placed earns the bills. Shares above the capital cost nothing, because contracts need only

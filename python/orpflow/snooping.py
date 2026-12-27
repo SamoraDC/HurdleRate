@@ -1,4 +1,4 @@
-"""How much of a good result could be the search for it.
+"""Data-snooping tests: PBO, step-down p-values and the effective number of trials.
 
 Three questions about a table of daily returns with one column per configuration:
 

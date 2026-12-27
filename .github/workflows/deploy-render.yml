@@ -20,7 +20,7 @@ jobs:
     timeout-minutes: 30
     env:
       DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
-      SERVICE_URL: ${{ secrets.RENDER_SERVICE_URL || 'https://orp-flow-trading.onrender.com' }}
+      SERVICE_URL: ${{ secrets.RENDER_SERVICE_URL }}
     steps:
       - name: Check configuration
         run: |

@@ -1,4 +1,4 @@
-"""What the usual mistakes in choosing assets would have made of the same strategies.
+"""Survivorship and selection bias: the same strategies on wrongly chosen contracts.
 
 A backtest is flattered if it knows which contracts would survive, or if it takes the list of
 what is popular today. The study trades on each day what could be traded on that day, and keeps a

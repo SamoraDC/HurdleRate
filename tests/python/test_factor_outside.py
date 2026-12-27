@@ -19,9 +19,9 @@ def test_the_two_versions_stand_next_to_each_other():
     assert found["Confidence that it earns anything"] == ["", "97.1%"]
     assert outside._sure(0.9997) == "above 99.9%"  # and not a hundred
     a_year = 365 * np.mean(net["bybit"]) / 1e4
-    assert found["Net, a year [95%]"][1].startswith(f"{100 * a_year:+.1f}%")
+    assert found["Net a year [95% CI]"][1].startswith(f"{100 * a_year:+.1f}%")
     early = 365 * np.mean(net["binance"][:853]) / 1e4  # to 30 June 2024
-    assert found["Net, a year, until June 2024"][0] == f"{100 * early:+.1f}%"
+    assert found["Net a year, until June 2024"][0] == f"{100 * early:+.1f}%"
 
 
 def test_costs_are_shown_by_night_and_by_account():

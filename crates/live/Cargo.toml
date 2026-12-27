@@ -1,6 +1,6 @@
 [package]
 name = "orpflow-live"
-description = "Live paper trading of the ORPFlow core on Binance market data"
+description = "Live paper trading of the HurdleRate engine on Binance market data"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
