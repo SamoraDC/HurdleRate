@@ -166,7 +166,7 @@ def test_what_leverage_is_said_to_cost(results):
     assert f"staying long Bitcoin cost {cost} and {last:.0f}% in 2026, less than" in page
     assert f"In 2021 it was {first:.0f}% a year on Bitcoin while Treasury bills paid" in note
     assert f"Funding on Bitcoin fell from {cost} to about the yield of Treasury bills" in note
-    days = np.arange(np.datetime64("2026-01-01"), np.datetime64(e.attribution["last"]) + 1)
+    days = np.arange("2026-01-01", "2026-12-01", dtype="M8[D]")
     assert last < 100 * bills(results.factors, days).mean() * stats.DAYS_PER_YEAR
 
 

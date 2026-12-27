@@ -205,7 +205,12 @@ def funding_rows(e: Evidence) -> tuple[list[str], list[list[str]]]:
         end = min(np.datetime64(f"{year}-12-31"), last)
         whole = str(end).endswith("12-31")
         header.append(year if whole else f"{year}, to {end.astype(object):%B}")
-        yield_ = bills(e.results, np.arange(np.datetime64(f"{year}-01-01"), end + 1)).mean() * YEAR
+        yield_ = (
+            bills(
+                e.results, np.arange(f"{year}-01-01", end + np.timedelta64(1, "D"), dtype="M8[D]")
+            ).mean()
+            * YEAR
+        )
         for row, x in zip(rows, (paid["coin"], paid["median"], yield_), strict=False):
             row.append(_percent(float(x)))
         rows[-1].append(f"{100 * paid['longs_pay']:.0f}%")
