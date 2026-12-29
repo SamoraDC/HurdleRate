@@ -9,9 +9,9 @@ The rules were committed on 24 December 2026, before the tests they describe wer
 [committed plan](plan-2026-12-24.md), word for word. This note explains the same rules in plainer language. If the two
 ever differ, the plan counts.
 
-**Status on 28 December 2026.** No month has been evaluated yet. The first decision comes with the data up to the end of
-May 2027. Of the five nights planned for the cost measurement, the first has been recorded and the second was missed.
-The result is due in January 2027. The Bybit test is done.
+**Status on 29 December 2026.** No month has been evaluated yet. The first decision comes with the data up to the end of
+May 2027. Of the five nights planned for the cost measurement, the first and the third have been recorded and the second
+was missed. The result is due in January 2027. The Bybit test is done.
 
 ## The two strategies
 
