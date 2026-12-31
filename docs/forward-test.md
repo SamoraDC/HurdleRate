@@ -9,9 +9,9 @@ The rules were committed on 24 December 2026, before the tests they describe wer
 [committed plan](plan-2026-12-24.md), word for word. This note explains the same rules in plainer language. If the two
 ever differ, the plan counts.
 
-**Status on 30 December 2026.** No month has been evaluated yet. The first decision comes with the data up to the end of
-May 2027. Of the five nights planned for the cost measurement, the first and the third have been recorded, and the
-second and the fourth were missed. The result is due in January 2027. The Bybit test is done.
+**Status on 31 December 2026.** No month has been evaluated yet. The first decision comes with the data up to the end of
+May 2027. Of the five nights planned for the cost measurement, three have been recorded and two were missed. The result
+is due in January 2027. The Bybit test is done.
 
 ## The two strategies
 
@@ -65,7 +65,7 @@ whether the model is right. To check it, I record the twenty best prices on both
 contract that one of the two strategies traded in November 2026, from 01:00 to 02:00 UTC, on five nights between 25 and
 31 December 2026. The orders of November, for a capital of one million dollars, are then priced twice: with the recorded
 books, cut into twelve slices, and with the cost model for the same nights. The nights of 28 and 30 December were missed
-because the recording did not start. They are not made up at another hour, so there will be three nights at most.
+because the recording did not start. They are not made up at another hour, so the measurement rests on three nights.
 
 If trading turns out to be more expensive than the model says, the forward test uses the higher costs. If it turns out
 cheaper, nothing changes. This is settled once, in January 2027, before the first decision.
